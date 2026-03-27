@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A player in the tournament app",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "freeFireId": { "type": "string" },
+        "balance": { "type": "number" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "isBanned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "A Free Fire tournament",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "entryFee": { "type": "number" },
+        "prizePool": { "type": "number" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["upcoming", "ongoing", "completed"] },
+        "maxPlayers": { "type": "number" },
+        "registeredCount": { "type": "number" },
+        "map": { "type": "string" },
+        "mode": { "type": "string" },
+        "rules": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "entryFee", "prizePool", "startTime", "status", "maxPlayers"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "A user's registration for a tournament",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userDisplayName": { "type": "string" },
+        "freeFireId": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected"] },
+        "registeredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "userId", "status"]
+    },
+    "DepositRequest": {
+      "title": "DepositRequest",
+      "description": "A user's request to add balance",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userDisplayName": { "type": "string" },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay"] },
+        "transactionId": { "type": "string" },
+        "senderNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amount", "method", "transactionId", "senderNumber", "status"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "A user's request to withdraw balance",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userDisplayName": { "type": "string" },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay"] },
+        "receiverNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amount", "method", "receiverNumber", "status"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global application settings",
+      "type": "object",
+      "properties": {
+        "geminiApiKey": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "updateLink": { "type": "string" },
+        "bkashNumber": { "type": "string" },
+        "nagadNumber": { "type": "string" },
+        "notice": { "type": "string" },
+        "externalCallbackUrl": { "type": "string" },
+        "enableExternalForwarding": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "ReceivedTransaction": {
+      "title": "ReceivedTransaction",
+      "description": "A transaction received via IPN or SMS",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string" },
+        "amount": { "type": "number" },
+        "method": { "type": "string" },
+        "sender": { "type": "string" },
+        "source": { "type": "string", "enum": ["IPN", "SMS"] },
+        "processed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "amount", "method", "source", "processed"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": "Tournament",
+      "description": "Tournament details"
+    },
+    "/registrations/{registrationId}": {
+      "schema": "Registration",
+      "description": "Tournament registrations"
+    },
+    "/depositRequests/{requestId}": {
+      "schema": "DepositRequest",
+      "description": "Balance deposit requests"
+    },
+    "/withdrawalRequests/{requestId}": {
+      "schema": "WithdrawalRequest",
+      "description": "Balance withdrawal requests"
+    },
+    "/settings/global": {
+      "schema": "AppSettings",
+      "description": "Global settings"
+    },
+    "/receivedTransactions/{txId}": {
+      "schema": "ReceivedTransaction",
+      "description": "Pool of received transactions"
+    }
+  }
+}
