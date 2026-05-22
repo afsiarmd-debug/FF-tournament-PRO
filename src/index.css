@@ -42,10 +42,25 @@
 
 @layer components {
   .btn-primary {
-    @apply bg-orange-600 hover:bg-orange-700 text-white px-6 py-3 rounded-xl font-bold transition-all active:scale-95;
+    @apply bg-orange-600 hover:bg-orange-700 text-white px-4 py-2.5 sm:px-6 sm:py-3 rounded-lg sm:rounded-xl font-bold transition-all active:scale-95 text-xs sm:text-base;
   }
   
   .glass-card {
-    @apply bg-zinc-900/50 backdrop-blur-md border border-zinc-800 rounded-3xl;
+    @apply bg-zinc-900/50 backdrop-blur-md border border-zinc-800 rounded-2xl sm:rounded-3xl;
+  }
+
+  .share-bubble {
+    position: relative;
+  }
+  .share-bubble::after {
+    content: '';
+    position: absolute;
+    bottom: -8px;
+    left: 20%;
+    width: 0;
+    height: 0;
+    border-left: 8px solid transparent;
+    border-right: 8px solid transparent;
+    border-top: 8px solid white;
   }
 }

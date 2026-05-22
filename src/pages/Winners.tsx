@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Trophy, ChevronLeft, Calendar, Search, Filter } from 'lucide-react';
-import { collection, query, orderBy, limit, onSnapshot, where, updateDoc, doc, increment, addDoc, deleteDoc, runTransaction } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, where, updateDoc, doc, increment, addDoc, deleteDoc, runTransaction, getDoc } from 'firebase/firestore';
 import { db, auth } from '../firebase';
-import { formatCurrency } from '../App';
+import { formatCurrency } from '../lib/sharedUtils';
 import { useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { Registration, UserProfile } from '../types';
@@ -35,21 +35,25 @@ const Winners = ({ profile }: { profile: UserProfile | null }) => {
     // Fetch all registrations
     const q = query(collection(db, 'registrations'), orderBy('registeredAt', 'desc'), limit(100));
     const unsubscribe = onSnapshot(q, async (snapshot) => {
-      const regs = await Promise.all(snapshot.docs.map(async (docSnap) => {
-        const data = docSnap.data() as Registration;
-        // Fetch tournament title
-        let tournamentTitle = 'Unknown Tournament';
-        try {
-          const tDoc = await import('firebase/firestore').then(mod => mod.getDoc(mod.doc(db, 'tournaments', data.tournamentId)));
-          if (tDoc.exists()) {
-            tournamentTitle = tDoc.data().title;
+      try {
+        const regs = await Promise.all(snapshot.docs.map(async (docSnap) => {
+          const data = docSnap.data() as Registration;
+          // Fetch tournament title
+          let tournamentTitle = 'Unknown Tournament';
+          try {
+            const tDoc = await getDoc(doc(db, 'tournaments', data.tournamentId));
+            if (tDoc.exists()) {
+              tournamentTitle = tDoc.data().title;
+            }
+          } catch (e) {
+            console.error("Error fetching tournament title", e);
           }
-        } catch (e) {
-          console.error("Error fetching tournament title", e);
-        }
-        return { id: docSnap.id, ...data, tournamentTitle };
-      }));
-      setRegistrations(regs);
+          return { id: docSnap.id, ...data, tournamentTitle };
+        }));
+        setRegistrations(regs);
+      } catch (err) {
+        console.error("Error processing registrations in listener:", err);
+      }
     }, (error) => {
       console.error("Error fetching registrations:", error);
       showError("Failed to fetch registrations");
@@ -88,6 +92,13 @@ const Winners = ({ profile }: { profile: UserProfile | null }) => {
   const handleConfirmPrize = async () => {
     if (!selectedReg || !prizeAmount || Number(prizeAmount) <= 0) return;
 
+    const teammateNames = selectedReg.teammates && selectedReg.teammates.length > 0
+      ? selectedReg.teammates.map(tm => tm.ign || tm.displayName).join(', ')
+      : '';
+    const fullDisplayName = teammateNames
+      ? `${selectedReg.inGameName || selectedReg.userDisplayName}, ${teammateNames}`
+      : (selectedReg.inGameName || selectedReg.userDisplayName);
+
     try {
       await runTransaction(db, async (transaction) => {
         const regRef = doc(db, 'registrations', selectedReg.id);
@@ -120,7 +131,7 @@ const Winners = ({ profile }: { profile: UserProfile | null }) => {
           tournamentId: selectedReg.tournamentId,
           tournamentTitle: selectedReg.tournamentTitle,
           userId: selectedReg.userId,
-          userDisplayName: selectedReg.userDisplayName,
+          userDisplayName: fullDisplayName,
           amount: Number(prizeAmount),
           createdAt: new Date().toISOString()
         });
@@ -131,7 +142,7 @@ const Winners = ({ profile }: { profile: UserProfile | null }) => {
         });
       });
 
-      showSuccess(`Successfully added ${formatCurrency(Number(prizeAmount))} to ${selectedReg.userDisplayName}'s account!`);
+      showSuccess(`Successfully added ${formatCurrency(Number(prizeAmount))} to ${fullDisplayName}'s account!`);
       setShowPrizeModal(false);
       setSelectedReg(null);
       setPrizeAmount('');
@@ -337,14 +348,20 @@ const Winners = ({ profile }: { profile: UserProfile | null }) => {
                 <div>
                   <h3 className="text-white font-bold text-lg flex items-center gap-2">
                     {reg.userDisplayName}
+                    {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => (
+                      <span key={i} className="text-zinc-500 font-normal ml-1"> + {tm.displayName}</span>
+                    ))}
                     {reg.winnerStatus === 'win' && <span className="text-[10px] bg-emerald-500/20 text-emerald-500 px-2 py-0.5 rounded uppercase font-bold">Winner</span>}
                   </h3>
                   <p className="text-zinc-500 text-xs font-bold uppercase tracking-wide">
                     {reg.tournamentTitle}
                   </p>
-                  <div className="flex items-center gap-2 mt-1">
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
                     <span className="text-[10px] text-zinc-600 font-mono bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800">
                       IGN: {reg.inGameName}
+                      {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => tm.ign && (
+                        <span key={i}>, {tm.ign}</span>
+                      ))}
                     </span>
                     <span className="text-[10px] text-zinc-600 flex items-center gap-1">
                       <Calendar className="w-3 h-3" />

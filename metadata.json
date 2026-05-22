@@ -1,5 +1,8 @@
 {
   "name": "Free Fire Tournament Pro",
-  "description": "A professional tournament management platform for Free Fire players. Join tournaments, track prizes, and compete with the best.",
-  "requestFramePermissions": []
+  "description": "FF Tournament Pro - বাংলাদেশের সেরা ফ্রি ফায়ার টুর্নামেন্ট ও আর্নিং প্ল্যাটফর্ম। টুর্নামেন্ট খেলে টাকা ইনকাম করুন এবং বিকাশ/নগদে পেমেন্ট নিন।",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

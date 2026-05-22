@@ -10,7 +10,7 @@ import {
 import { db } from '../firebase';
 import { UserProfile, Tournament, Registration, OperationType, AppSettings } from '../types';
 import { User as FirebaseUser } from 'firebase/auth';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { 
   Gamepad2, 
   Clock, 
@@ -21,7 +21,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { handleFirestoreError } from '../App';
+import { handleFirestoreError } from '../lib/sharedUtils';
 
 interface MyMatchesProps {
   user: FirebaseUser | null;
@@ -40,6 +40,8 @@ const MyMatches = ({ user, profile, settings }: MyMatchesProps) => {
       return;
     }
 
+    let unsubTournaments: (() => void) | null = null;
+
     // 1. Get user's registrations
     const q = query(
       collection(db, 'registrations'), 
@@ -48,45 +50,49 @@ const MyMatches = ({ user, profile, settings }: MyMatchesProps) => {
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const regs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration));
-      setRegistrations(regs);
+      try {
+        const regs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration));
+        setRegistrations(regs);
 
-      if (regs.length === 0) {
-        setTournaments([]);
+        if (regs.length === 0) {
+          setTournaments([]);
+          setLoading(false);
+          return;
+        }
+
+        // Clean up previous tournaments listener
+        if (unsubTournaments) unsubTournaments();
+
+        // 2. Get corresponding tournaments
+        // We fetch all tournaments for simplicity in this app context, but we listen to them
+        const tQ = query(collection(db, 'tournaments'), orderBy('startTime', 'desc'));
+        unsubTournaments = onSnapshot(tQ, (tSnap) => {
+          const tournamentIds = regs.map(r => r.tournamentId);
+          const allTournaments = tSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tournament));
+          const myTournaments = allTournaments.filter(t => tournamentIds.includes(t.id));
+          setTournaments(myTournaments);
+          setLoading(false);
+        }, (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'tournaments');
+          setLoading(false);
+        });
+      } catch (err) {
+        console.error("MyMatches sync error:", err);
         setLoading(false);
-        return;
       }
-
-      // 2. Get corresponding tournaments
-      const tournamentIds = regs.map(r => r.tournamentId);
-      // Firestore 'in' query is limited to 10. For now, let's just fetch all tournaments and filter client side 
-      // or fetch individually if list is small. 
-      // Better approach for scalability: Fetch active tournaments and check if ID is in our list.
-      // For this applet, let's fetch all tournaments and filter.
-      
-      const tQ = query(collection(db, 'tournaments'), orderBy('startTime', 'desc'));
-      const unsubT = onSnapshot(tQ, (tSnap) => {
-        const allTournaments = tSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tournament));
-        const myTournaments = allTournaments.filter(t => tournamentIds.includes(t.id));
-        setTournaments(myTournaments);
-        setLoading(false);
-      }, (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'tournaments');
-        setLoading(false);
-      });
-
-      return () => unsubT();
-
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, 'registrations');
       setLoading(false);
     });
 
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (unsubTournaments) unsubTournaments();
+    };
   }, [user]);
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(text).catch(() => {});
     alert('Copied to clipboard!');
   };
 

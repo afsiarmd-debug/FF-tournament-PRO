@@ -112,6 +112,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["transactionId", "amount", "method", "source", "processed"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "A user support ticket",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userDisplayName": { "type": "string" },
+        "category": { "type": "string", "enum": ["deposit", "registration", "tournament", "other"] },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "in-progress", "resolved", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "subject", "description", "status", "createdAt"]
+    },
+    "Guild": {
+      "title": "Guild",
+      "description": "A clan or squad",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "leaderId": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "leaderId", "createdAt"]
     }
   },
   "firestore": {
@@ -142,6 +170,14 @@
     "/receivedTransactions/{txId}": {
       "schema": "ReceivedTransaction",
       "description": "Pool of received transactions"
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "User support tickets"
+    },
+    "/guilds/{guildId}": {
+      "schema": "Guild",
+      "description": "Clans or squads"
     }
   }
 }

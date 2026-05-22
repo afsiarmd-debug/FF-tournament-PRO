@@ -14,8 +14,8 @@ import {
   runTransaction
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Tournament, Registration, OperationType, UserProfile } from '../types';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Tournament, Registration, OperationType, UserProfile, AppSettings } from '../types';
+import { motion, AnimatePresence } from 'motion/react';
 import { 
   Trophy, 
   Users, 
@@ -27,13 +27,16 @@ import {
   X,
   Save
 } from 'lucide-react';
-import { handleFirestoreError, formatCurrency } from '../App';
+import { handleFirestoreError, formatCurrency } from '../lib/sharedUtils';
 import Toast from '../components/Toast';
+import TournamentCard from '../components/TournamentCard';
 
 const ResultRow = ({ 
   reg, 
   index, 
   isAdmin, 
+  isSelected,
+  onSelect,
   onUpdateKills, 
   onUpdateWinnings, 
   onUpdateWinnerStatus, 
@@ -43,6 +46,8 @@ const ResultRow = ({
   reg: Registration,
   index: number,
   isAdmin: boolean,
+  isSelected: boolean,
+  onSelect: (id: string, selected: boolean) => void,
   onUpdateKills: (id: string, kills: number) => void,
   onUpdateWinnings: (id: string, winnings: number) => void,
   onUpdateWinnerStatus: (id: string, status: 'win' | 'loss') => void,
@@ -88,19 +93,30 @@ const ResultRow = ({
         </div>
         
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-white font-bold truncate">{reg.inGameName || reg.userDisplayName}</span>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-white font-bold truncate">
+              {reg.inGameName || reg.userDisplayName}
+              {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => (
+                <span key={i}>, {tm.ign || tm.displayName}</span>
+              ))}
+            </span>
             {reg.winnerStatus === 'win' && (
-              <span className="flex items-center gap-1 px-2 py-0.5 bg-emerald-500/20 text-emerald-500 text-[8px] font-black uppercase tracking-widest rounded-full border border-emerald-500/30">
+              <span className="flex items-center gap-1 w-fit px-2 py-0.5 bg-emerald-500/20 text-emerald-500 text-[8px] font-black uppercase tracking-widest rounded-full border border-emerald-500/30">
                 <Medal className="w-2 h-2" />
                 Winner
               </span>
             )}
           </div>
-          <div className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest flex items-center gap-2">
-            {reg.teamName && <span>Team: {reg.teamName}</span>}
+          <div className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1">
+            {reg.teamName && <span className="text-orange-500">Team: {reg.teamName}</span>}
             {reg.teamName && <span className="text-zinc-800">•</span>}
             <span>ID: {reg.freeFireId}</span>
+            {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => tm.freeFireId && (
+              <React.Fragment key={i}>
+                <span className="text-zinc-800">•</span>
+                <span>ID: {tm.freeFireId}</span>
+              </React.Fragment>
+            ))}
           </div>
         </div>
 
@@ -126,14 +142,40 @@ const ResultRow = ({
   }
 
   return (
-    <div className="bg-zinc-950 p-4 rounded-2xl border border-zinc-800 space-y-4">
+    <div className={`bg-zinc-950 p-4 rounded-2xl border transition-all space-y-4 ${isSelected ? 'border-orange-500/50 bg-orange-500/[0.02]' : 'border-zinc-800'}`}>
       <div className="flex items-center justify-between">
-        <div className="flex-1">
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-bold text-white block">{reg.userDisplayName}</span>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-zinc-500 font-mono uppercase">IGN: {reg.inGameName}</span>
-              <span className="text-[10px] text-zinc-500 font-mono uppercase">ID: {reg.freeFireId}</span>
+        <div className="flex items-center gap-3">
+          <input 
+            type="checkbox"
+            checked={isSelected}
+            onChange={(e) => onSelect(reg.id, e.target.checked)}
+            className="w-4 h-4 rounded border-zinc-800 bg-zinc-900 text-orange-600 focus:ring-orange-500"
+          />
+          <div className="flex-1">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-bold text-white block">
+                {reg.userDisplayName}
+                {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => (
+                  <span key={i} className="text-zinc-400"> + {tm.displayName}</span>
+                ))}
+                {reg.teamName && <span className="ml-2 px-2 py-0.5 bg-orange-500/10 text-orange-500 text-[8px] rounded uppercase font-black">Team: {reg.teamName}</span>}
+              </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[9px] text-zinc-600 font-bold uppercase tracking-tighter">IGN:</span>
+                  <span className="text-[10px] text-zinc-400 font-mono uppercase">{reg.inGameName}</span>
+                  {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => tm.ign && (
+                    <span key={i} className="text-[10px] text-zinc-500 font-mono uppercase">, {tm.ign}</span>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[9px] text-zinc-600 font-bold uppercase tracking-tighter">ID:</span>
+                  <span className="text-[10px] text-zinc-400 font-mono uppercase">{reg.freeFireId}</span>
+                  {reg.teammates && reg.teammates.length > 0 && reg.teammates.map((tm, i) => tm.freeFireId && (
+                    <span key={i} className="text-[10px] text-zinc-500 font-mono uppercase">, {tm.freeFireId}</span>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -195,35 +237,71 @@ const ResultRow = ({
   );
 };
 
-import TournamentCard from '../components/TournamentCard';
-
-// ... (ResultRow component remains same)
-
-const Results = ({ profile }: { profile: UserProfile | null }) => {
+const Results = ({ profile, settings }: { profile: UserProfile | null, settings: AppSettings | null }) => {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [loadingRegs, setLoadingRegs] = useState(false);
+  const [selectedRegIds, setSelectedRegIds] = useState<Set<string>>(new Set());
+  const [batchActionLoading, setBatchActionLoading] = useState(false);
   const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' }>({
     show: false,
     message: '',
     type: 'success'
   });
 
+  const toggleSelectAll = () => {
+    if (selectedRegIds.size === registrations.length) {
+      setSelectedRegIds(new Set());
+    } else {
+      setSelectedRegIds(new Set(registrations.map(r => r.id)));
+    }
+  };
+
+  const handleSelectReg = (id: string, selected: boolean) => {
+    const next = new Set(selectedRegIds);
+    if (selected) next.add(id);
+    else next.delete(id);
+    setSelectedRegIds(next);
+  };
+
+  const handleBatchDistribute = async () => {
+    const selectedList = registrations.filter(r => selectedRegIds.has(r.id) && !r.isPaid && (r.winnings || 0) > 0);
+    if (selectedList.length === 0) {
+      showError("No unpaid players with winnings selected.");
+      return;
+    }
+
+    if (!window.confirm(`Are you sure you want to add money to ${selectedList.length} selected players?`)) return;
+
+    setBatchActionLoading(true);
+    try {
+      for (const reg of selectedList) {
+        await handleDistributePrize(reg, reg.winnings || 0);
+      }
+      showSuccess(`Successfully paid ${selectedList.length} players!`);
+      setSelectedRegIds(new Set());
+    } catch (error) {
+      console.error(error);
+      showError("Some distributions failed.");
+    } finally {
+      setBatchActionLoading(false);
+    }
+  };
+
   const showSuccess = (msg: string) => setToast({ show: true, message: msg, type: 'success' });
   const showError = (msg: string) => setToast({ show: true, message: msg, type: 'error' });
 
   useEffect(() => {
     const now = new Date();
-    // Show tournaments from the last 24 hours only
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    // Show tournaments from the last 7 days now instead of 24h
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     
     const q = query(
       collection(db, 'tournaments'), 
-      where('startTime', '>=', yesterday),
-      where('startTime', '<=', now.toISOString()),
+      where('startTime', '>=', sevenDaysAgo),
       orderBy('startTime', 'desc')
     );
 
@@ -306,7 +384,14 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
     }
     if (!selectedTournament) return;
 
-    if (!window.confirm(`Are you sure you want to add ${formatCurrency(amount)} to ${reg.userDisplayName}'s balance?`)) return;
+    const teammateNames = reg.teammates && reg.teammates.length > 0 
+      ? reg.teammates.map(tm => tm.ign || tm.displayName).join(', ') 
+      : '';
+    const fullDisplayName = teammateNames 
+      ? `${reg.inGameName || reg.userDisplayName}, ${teammateNames}` 
+      : (reg.inGameName || reg.userDisplayName);
+
+    if (!window.confirm(`Are you sure you want to add ${formatCurrency(amount)} to ${fullDisplayName}'s balance?`)) return;
 
     try {
       await runTransaction(db, async (transaction) => {
@@ -340,7 +425,7 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
           tournamentId: selectedTournament.id,
           tournamentTitle: selectedTournament.title,
           userId: reg.userId,
-          userDisplayName: reg.userDisplayName,
+          userDisplayName: fullDisplayName, // Store composite name
           amount: amount,
           createdAt: new Date().toISOString()
         });
@@ -362,6 +447,7 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
   };
 
   const filteredTournaments = tournaments.filter(t => 
+    t.status === 'completed' &&
     t.title.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -400,7 +486,7 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
           </div>
           <div className="space-y-2">
             <h3 className="text-2xl font-black text-white uppercase italic">No Results Yet</h3>
-            <p className="text-zinc-500 max-w-xs mx-auto">ম্যাচ শেষ হওয়ার পর এখানে রেজাল্ট দেখা যাবে।</p>
+            <p className="text-zinc-500 max-w-xs mx-auto">ম্যাচ শেষ হওয়ার ৫ মিনিটের মধ্যে এখানে রেজাল্ট দেখা যাবে।</p>
           </div>
         </div>
       ) : (
@@ -410,6 +496,7 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
               key={t.id} 
               tournament={t} 
               formatCurrency={formatCurrency} 
+              settings={settings}
               onClick={() => {
                 setSelectedTournament(t);
                 fetchRegistrations(t.id);
@@ -461,12 +548,38 @@ const Results = ({ profile }: { profile: UserProfile | null }) => {
                   <div className="text-center py-12 text-zinc-500">No player data available for this match.</div>
                 ) : (
                   <div className="space-y-3">
+                    {profile?.role === 'admin' && registrations.length > 0 && (
+                      <div className="flex items-center justify-between mb-4 px-2">
+                        <button 
+                          onClick={toggleSelectAll}
+                          className="text-[10px] font-bold text-zinc-500 hover:text-white uppercase tracking-widest transition-colors"
+                        >
+                          {selectedRegIds.size === registrations.length ? 'Deselect All' : 'Select All'}
+                        </button>
+                        {selectedRegIds.size > 0 && (
+                          <button 
+                            onClick={handleBatchDistribute}
+                            disabled={batchActionLoading}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-[10px] font-black uppercase shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
+                          >
+                            {batchActionLoading ? '...' : (
+                              <>
+                                <Wallet className="w-3 h-3" />
+                                Pay Selected ({selectedRegIds.size})
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {registrations.map((reg, index) => (
                       <ResultRow 
                         key={reg.id}
                         reg={reg}
                         index={index}
                         isAdmin={profile?.role === 'admin'}
+                        isSelected={selectedRegIds.has(reg.id)}
+                        onSelect={handleSelectReg}
                         onUpdateKills={handleUpdateKills}
                         onUpdateWinnings={handleUpdateWinnings}
                         onUpdateWinnerStatus={handleUpdateWinnerStatus}

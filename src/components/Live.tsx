@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { Trophy, ChevronRight } from 'lucide-react';
-import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, where } from 'firebase/firestore';
 import { db } from '../firebase';
-import { formatCurrency } from '../App';
+import { Tournament, AppSettings } from '../types';
+import { formatCurrency } from '../lib/sharedUtils';
 import { Link } from 'react-router-dom';
 
 interface Winner {
@@ -13,11 +14,17 @@ interface Winner {
   amount: number;
 }
 
-const Live = () => {
+const Live = ({ settings }: { settings: AppSettings | null }) => {
   const [winners, setWinners] = useState<Winner[]>([]);
 
   useEffect(() => {
-    const q = query(collection(db, 'winners'), orderBy('createdAt', 'desc'), limit(5));
+    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const q = query(
+      collection(db, 'winners'), 
+      where('createdAt', '>=', twentyFourHoursAgo),
+      orderBy('createdAt', 'desc'), 
+      limit(5)
+    );
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setWinners(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Winner)));
     }, (error) => {
@@ -54,9 +61,14 @@ const Live = () => {
                   animate={{ opacity: 1, x: 0 }}
                   className="flex items-center justify-between bg-zinc-950/50 p-3 rounded-xl border border-zinc-800/50 group-hover:border-yellow-500/20 transition-colors"
                 >
-                  <div>
-                    <p className="text-white font-bold text-sm">{winner.userDisplayName} <span className="text-emerald-500 text-[10px] ml-1">(Win)</span></p>
-                    <p className="text-zinc-500 text-[10px] uppercase tracking-widest">{winner.tournamentTitle}</p>
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg overflow-hidden border border-red-600/30">
+                      <img src={settings?.logoUrl || "https://i.ibb.co/VmqS3X3/ff-icon.png"} alt="" className="w-full h-full object-contain p-1" />
+                    </div>
+                    <div>
+                      <p className="text-white font-bold text-sm">{winner.userDisplayName} <span className="text-emerald-500 text-[10px] ml-1">(Win)</span></p>
+                      <p className="text-zinc-500 text-[10px] uppercase tracking-widest">{winner.tournamentTitle}</p>
+                    </div>
                   </div>
                   <span className="text-yellow-500 font-black text-sm">{formatCurrency(winner.amount)}</span>
                 </motion.div>

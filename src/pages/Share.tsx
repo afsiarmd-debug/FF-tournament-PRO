@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { 
   Share2, 
   Copy, 
@@ -12,12 +12,17 @@ import {
 
 const Share = () => {
   const [copied, setCopied] = useState(false);
-  const shareUrl = 'https://ais-pre-htn3jf7uwxpguhuon5gn3w-622628962171.asia-southeast1.run.app';
+  const shareUrl = window.location.origin;
   
   const handleCopy = () => {
-    navigator.clipboard.writeText(shareUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    // If we're in the AI Studio editor, origin is the app's internal URL
+    // which starts with ais-dev- or ais-pre-. This is the correct link to share.
+    navigator.clipboard.writeText(shareUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(err => {
+      console.warn("Clipboard copy failed:", err);
+    });
   };
 
   const handleShare = async () => {
@@ -33,9 +38,17 @@ const Share = () => {
       } else {
         handleCopy();
       }
-    } catch (err) {
-      console.error('Error sharing:', err);
+    } catch (err: any) {
+      // Don't show error if user cancelled the share
+      if (err.name !== 'AbortError' && !err.message?.includes('canceled')) {
+        console.error('Error sharing:', err);
+      }
     }
+  };
+
+  const handleWhatsAppShare = () => {
+    const text = `Hey! Join me on FF Tournament Pro and win prizes! 🏆\nRegister here: ${shareUrl}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
   };
 
   return (
@@ -55,18 +68,28 @@ const Share = () => {
           <QrCode className="w-32 h-32 text-black" />
         </div>
         
-        <div className="space-y-2">
-          <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Share Link</label>
+        <div className="space-y-4">
+          <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Share Link / শেয়ার লিংক</label>
           <div className="flex gap-2">
-            <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-zinc-400 text-sm font-mono truncate">
+            <div className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-zinc-400 text-sm font-mono truncate select-all">
               {shareUrl}
             </div>
             <button 
               onClick={handleCopy}
-              className="bg-zinc-800 hover:bg-zinc-700 text-white p-3 rounded-xl transition-colors"
+              className="bg-orange-600 hover:bg-orange-700 text-white p-3 rounded-xl transition-colors shrink-0 shadow-lg shadow-orange-600/20"
             >
-              {copied ? <Check className="w-5 h-5 text-emerald-500" /> : <Copy className="w-5 h-5" />}
+              {copied ? <Check className="w-5 h-5" /> : <Copy className="w-5 h-5" />}
             </button>
+          </div>
+
+          <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-2xl space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 bg-orange-500 rounded-full animate-pulse" />
+              <p className="text-[10px] text-orange-500 font-black uppercase tracking-[0.2em]">গুরুত্বপূর্ণ বার্তা / CRITICAL</p>
+            </div>
+            <p className="text-[11px] text-zinc-300 leading-relaxed font-medium">
+              আপনার বন্ধুদের ইনভাইট করতে <span className="text-orange-500 font-bold">শুধুমাত্র এইখানে থাকা কপি বাটন অথবা হোয়াটসঅ্যাপ বাটন</span> ব্যবহার করুন। ব্রাউজারের ওপরের অ্যাড্রেস বার থেকে লিঙ্ক কপি করবেন না, সেটি অন্যদের জন্য কাজ করবে না।
+            </p>
           </div>
         </div>
 
@@ -76,6 +99,14 @@ const Share = () => {
         >
           <Share2 className="w-5 h-5" />
           Share Now
+        </button>
+
+        <button 
+          onClick={handleWhatsAppShare}
+          className="w-full bg-[#25D366] hover:bg-[#20bd5a] text-white py-4 rounded-2xl font-black uppercase tracking-widest transition-all shadow-lg shadow-[#25D366]/20 active:scale-95 flex items-center justify-center gap-2"
+        >
+          <MessageCircle className="w-5 h-5" />
+          Share on WhatsApp
         </button>
       </div>
 

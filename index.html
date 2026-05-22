@@ -2,17 +2,58 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>FF Tournament Pro</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>FF Tournament Pro - ফ্রি ফায়ার টুর্নামেন্ট ও আর্নিং অ্যাপ</title>
+    <meta name="google-site-verification" content="QhWdgfQvxiJrWl8RuKGseW3uTbqtdyA3iWETqOvdIgo" />
+    <meta name="description" content="FF Tournament Pro - বাংলাদেশের সেরা ফ্রি ফায়ার টুর্নামেন্ট প্ল্যাটফর্ম। টুর্নামেন্ট খেলে টাকা ইনকাম করুন এবং বিকাশ/নগদে পেমেন্ট নিন।" />
+    <meta name="keywords" content="Free Fire Tournament, Earning App, FF Tournament Pro, Free Fire Earn Money Bangladesh, বিকাশ পেমেন্ট ফ্রি ফায়ার টুর্নামেন্ট" />
+    <link rel="icon" type="image/png" href="/app/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://firestore.googleapis.com" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#ea580c" />
     <script>
+      // Clear any legacy caching and register the safe passthrough service worker
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js');
+          // Register the updated passthrough service worker (always safe now, handles cache purges)
+          if (window === window.top) {
+            navigator.serviceWorker.register('/sw.js')
+              .then((registration) => {
+                console.log('ServiceWorker registered with scope:', registration.scope);
+                // If it updated to the pacifying cache-clearing version, we can force update
+                registration.onupdatefound = () => {
+                  const installingWorker = registration.installing;
+                  if (installingWorker) {
+                    installingWorker.onstatechange = () => {
+                      if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                        console.log('Newer service worker version loaded. Reloading page...');
+                        window.location.reload();
+                      }
+                    };
+                  }
+                };
+              })
+              .catch(error => {
+                console.error('Service worker registration failed:', error);
+              });
+          }
+        });
+      }
+
+      // Proactively clear window caches to be 100% sure we don't serve bricked files after dynamic module updates
+      if ('caches' in window) {
+        caches.keys().then((names) => {
+          for (let name of names) {
+            caches.delete(name).then(() => {
+              console.log('Stale cache cleared:', name);
+            });
+          }
+        }).catch((err) => {
+          console.error('Error clearing caches:', err);
         });
       }
     </script>

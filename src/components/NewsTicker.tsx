@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Megaphone } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -21,6 +21,8 @@ const NewsTicker = () => {
           setNews(prev => [data.notice, ...prev.slice(0, 3)]);
         }
       }
+    }, (error) => {
+      console.error("NewsTicker settings error:", error);
     });
     return unsub;
   }, []);

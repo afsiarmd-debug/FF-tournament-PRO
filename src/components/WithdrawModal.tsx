@@ -7,7 +7,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { User as FirebaseUser } from 'firebase/auth';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { 
   X, 
   Wallet, 
@@ -184,7 +184,7 @@ const WithdrawModal = ({ user, profile, onClose }: WithdrawModalProps) => {
               <p className="text-[10px] text-zinc-500 text-right">Available Balance: {profile.balance} BDT</p>
             </div>
             <div className="space-y-2">
-              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Receive Number ({method})</label>
+              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Account ({method})</label>
               <div className="relative">
                 <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-600" />
                 <input 

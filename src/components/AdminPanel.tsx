@@ -13,7 +13,8 @@ import {
   getDocs,
   getDoc,
   deleteDoc,
-  deleteField
+  deleteField,
+  runTransaction
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { UserProfile, Tournament, DepositRequest, WithdrawalRequest, OperationType, AppSettings, Registration } from '../types';
@@ -36,14 +37,22 @@ import {
   ExternalLink,
   Users,
   History,
-  Globe
+  Globe,
+  Zap,
+  AlertCircle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { TournamentManagementCard, RegistrationRow } from './TournamentManagementCard';
+import { TournamentResultsManager } from './TournamentResultsManager';
+import { PlayerList } from './PlayerList';
 import { GoogleGenAI, Type } from '@google/genai';
 import SMSParserModal from './SMSParserModal';
 import Toast from './Toast';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
+import PlayerReports from './PlayerReports';
 import { cn } from '../lib/utils';
+import AIAssistant from './AIAssistant';
+import DepositRequestsList from './DepositRequestsList';
 
 // We need to pass handleFirestoreError as a prop or import it. 
 // For now, I'll define a local version or assume it's passed.
@@ -54,11 +63,15 @@ interface AdminPanelProps {
   formatCurrency: (amount: number) => string;
 }
 
+import { ImagePicker } from './common/ImagePicker';
+
 const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }: AdminPanelProps) => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (profile && profile.role !== 'admin') {
+    if (!auth.currentUser) {
+      navigate('/auth');
+    } else if (profile && profile.role !== 'admin') {
       navigate('/');
     }
   }, [profile, navigate]);
@@ -70,52 +83,82 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
   const [prize1, setPrize1] = useState(0);
   const [prize2, setPrize2] = useState(0);
   const [prize3, setPrize3] = useState(0);
+  const [prize4, setPrize4] = useState(0);
+  const [prize5, setPrize5] = useState(0);
+  const [prize6, setPrize6] = useState(0);
+  const [prize7, setPrize7] = useState(0);
   const [winnerPrize, setWinnerPrize] = useState(0);
   const [startTime, setStartTime] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(48);
   const [map, setMap] = useState('Bermuda');
-  const [mode, setMode] = useState('BR Rank');
+  const [mode, setMode] = useState('BR MATCH');
+  const [tournamentCategory, setTournamentCategory] = useState('BR MATCH');
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [teamSize, setTeamSize] = useState<'Solo' | 'Duo' | 'Squad'>('Solo');
+  const [allowSoloEntry, setAllowSoloEntry] = useState(false);
   const [perKill, setPerKill] = useState(0);
   const [rules, setRules] = useState('1. No hacking\n2. No teaming\n3. Respect all players');
   const [roomId, setRoomId] = useState('');
   const [roomPassword, setRoomPassword] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [creating, setCreating] = useState(false);
+
+  const BR_MAPS = ['Bermuda', 'Purgatory', 'Kalahari', 'Alpine', 'NeXTerra', 'Random Map'];
+  const CS_MAPS = ['Bermuda', 'Purgatory', 'Kalahari', 'Random Map'];
+  const LONE_WOLF_MAPS = ['Iron Cage', 'Ice Ground', 'Screaming Tower'];
+
   useEffect(() => {
-    if (mode === 'CS Rank') {
-      setMaxPlayers(8);
+    setTournamentCategory(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode === 'Clash Squad' || mode === 'CS Rank') {
+      setMap('Bermuda');
       setTeamSize('Squad');
-    } else if (mode === 'Lone Wolf') {
-      setMaxPlayers(2);
+    } else if (mode === 'CS 2 VS 2') {
+      setMap('Bermuda');
+      setTeamSize('Duo');
+    } else if (mode === 'LONE WOLF') {
+      setMap('Iron Cage');
       setTeamSize('Solo');
+    } else if (mode === 'DUO BR RANK') {
+      setMap('Bermuda');
+      setTeamSize('Duo');
     } else {
-      setMaxPlayers(48);
+      setMap('Bermuda');
       setTeamSize('Solo');
     }
   }, [mode]);
   const [deposits, setDeposits] = useState<DepositRequest[]>([]);
+  const [depositRequestsV2, setDepositRequestsV2] = useState<DepositRequest[]>([]);
+  const [combinedDepositRequests, setCombinedDepositRequests] = useState<DepositRequest[]>([]);
+
+  useEffect(() => {
+    setCombinedDepositRequests([...deposits, ...depositRequestsV2].sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+  }, [deposits, depositRequestsV2]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [historyTournaments, setHistoryTournaments] = useState<Tournament[]>([]);
-  const [activeTab, setActiveTab] = useState<'tournaments' | 'deposits' | 'withdrawals' | 'manage' | 'settings' | 'users' | 'history' | 'pool'>('manage');
+  const [activeTab, setActiveTab] = useState<'tournaments' | 'deposits' | 'depositRequests' | 'withdrawals' | 'manage' | 'settings' | 'users' | 'newUsers' | 'history' | 'pool' | 'reports' | 'registrations' | 'resultsManagement'>('manage');
+  const [allRegistrations, setAllRegistrations] = useState<Registration[]>([]);
+  const [regSearchTerm, setRegSearchTerm] = useState('');
   const [pool, setPool] = useState<any[]>([]);
   const [showSMSModal, setShowSMSModal] = useState<{show: boolean, type: 'deposit' | 'withdrawal'}>({show: false, type: 'deposit'});
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [newUsers, setNewUsers] = useState<UserProfile[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [selectedDeposit, setSelectedDeposit] = useState<DepositRequest | null>(null);
   const [selectedWithdrawal, setSelectedWithdrawal] = useState<WithdrawalRequest | null>(null);
   const [balanceAmount, setBalanceAmount] = useState(0);
-  const [balanceAction, setBalanceAction] = useState<'add' | 'subtract'>('add');
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [tournamentToDelete, setTournamentToDelete] = useState<string | null>(null);
+  const [balanceAction, setBalanceAction] = useState<'add' | 'subtract' | 'set'>('add');
   
   // Generic Confirmation Modal State
   const [confirmModal, setConfirmModal] = useState<{
     show: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | Promise<void>;
     isDestructive?: boolean;
   }>({ show: false, title: '', message: '', onConfirm: () => {}, isDestructive: false });
 
@@ -124,21 +167,41 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
   };
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard.writeText(text).catch(() => {});
     showSuccess("Copied to clipboard!");
   };
 
   useEffect(() => {
     if (profile?.role !== 'admin' || !auth.currentUser) return;
     
+    // Always listen to registrations
+    const qR = query(collection(db, 'registrations'), orderBy('registeredAt', 'desc'));
+    const unsubR = onSnapshot(qR, (snapshot) => {
+      setAllRegistrations(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration)));
+    }, (error) => {
+      console.error("Global registrations listener error:", error);
+    });
+
     if (activeTab === 'users') {
       const qU = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
       const unsubU = onSnapshot(qU, (snapshot) => {
         setUsers(snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as UserProfile)));
       }, (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'users (admin)');
+        console.error("Users list listener error:", error);
       });
-      return () => unsubU();
+      return () => { unsubR(); unsubU(); };
+    }
+
+    if (activeTab === 'newUsers') {
+      const twentyFourHoursAgo = new Date();
+      twentyFourHoursAgo.setHours(twentyFourHoursAgo.getHours() - 24);
+      const qU = query(collection(db, 'users'), where('createdAt', '>=', twentyFourHoursAgo.toISOString()), orderBy('createdAt', 'desc'));
+      const unsubU = onSnapshot(qU, (snapshot) => {
+        setNewUsers(snapshot.docs.map(doc => ({ uid: doc.id, ...doc.data() } as UserProfile)));
+      }, (error) => {
+        console.error("New users list listener error:", error);
+      });
+      return () => { unsubR(); unsubU(); };
     }
 
     if (activeTab === 'pool') {
@@ -146,10 +209,12 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
       const unsubP = onSnapshot(qP, (snapshot) => {
         setPool(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
       }, (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'receivedTransactions');
+        console.error("Pool listener error:", error);
       });
-      return () => unsubP();
+      return () => { unsubR(); unsubP(); };
     }
+    
+    return () => unsubR();
   }, [profile, activeTab]);
 
   const handleBanUser = async (userId: string, currentStatus: boolean) => {
@@ -172,14 +237,21 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
   };
 
   const handleUpdateBalance = async () => {
-    if (!selectedUser || balanceAmount <= 0) return;
+    if (!selectedUser || balanceAmount < 0) return;
     
     try {
-      const amount = balanceAction === 'add' ? balanceAmount : -balanceAmount;
-      await updateDoc(doc(db, 'users', selectedUser.uid), {
-        balance: increment(amount)
-      });
-      showSuccess(`Successfully ${balanceAction === 'add' ? 'added' : 'subtracted'} ${formatCurrency(balanceAmount)} ${balanceAction === 'add' ? 'to' : 'from'} ${selectedUser.displayName}'s balance.`);
+      if (balanceAction === 'set') {
+        await updateDoc(doc(db, 'users', selectedUser.uid), {
+          balance: balanceAmount
+        });
+        showSuccess(`Successfully set ${selectedUser.displayName}'s balance to ${formatCurrency(balanceAmount)}.`);
+      } else {
+        const amount = balanceAction === 'add' ? balanceAmount : -balanceAmount;
+        await updateDoc(doc(db, 'users', selectedUser.uid), {
+          balance: increment(amount)
+        });
+        showSuccess(`Successfully ${balanceAction === 'add' ? 'added' : 'subtracted'} ${formatCurrency(balanceAmount)} ${balanceAction === 'add' ? 'to' : 'from'} ${selectedUser.displayName}'s balance.`);
+      }
       setSelectedUser(null);
       setBalanceAmount(0);
     } catch (error) {
@@ -213,6 +285,13 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
   const [notice, setNotice] = useState('');
   const [extUrl, setExtUrl] = useState('');
   const [enableExt, setEnableExt] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [maintenanceMessage, setMaintenanceMessage] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [appName, setAppName] = useState('');
+  const [heroBannerUrl, setHeroBannerUrl] = useState('');
+  const [categoryIconUrl, setCategoryIconUrl] = useState('');
+  const [imgbbKey, setImgbbKey] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -225,6 +304,13 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
       setNotice(settings.notice || '');
       setExtUrl(settings.externalCallbackUrl || '');
       setEnableExt(settings.enableExternalForwarding || false);
+      setMaintenanceMode(settings.maintenanceMode || false);
+      setMaintenanceMessage(settings.maintenanceMessage || 'The tournament system is currently being fixed. Please wait for a few hours.');
+      setLogoUrl(settings.logoUrl || '');
+      setAppName(settings.appName || 'FF TOURNAMENT');
+      setHeroBannerUrl(settings.heroBannerUrl || '');
+      setCategoryIconUrl(settings.categoryIconUrl || '');
+      setImgbbKey(settings.imgbbApiKey || '');
     }
   }, [settings]);
 
@@ -294,11 +380,15 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
             });
             
             // Forward to external
-            fetch('/api/forward-transaction', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ transaction: { ...tx, source: 'SMS' } })
-            }).catch(err => console.error('Forwarding failed:', err));
+            try {
+              await fetch('/api/forward-transaction', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ transaction: { ...tx, source: 'SMS' } })
+              });
+            } catch (err) {
+              console.error('Forwarding failed:', err);
+            }
 
             addedCount++;
           }
@@ -319,11 +409,15 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
         });
 
         // Forward to external
-        fetch('/api/forward-transaction', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ transaction: { ...data, source: 'SMS' } })
-        }).catch(err => console.error('Forwarding failed:', err));
+        try {
+          await fetch('/api/forward-transaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ transaction: { ...data, source: 'SMS' } })
+          });
+        } catch (err) {
+          console.error('Forwarding failed:', err);
+        }
       }
       
       if (isDeposit) {
@@ -384,11 +478,20 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
   useEffect(() => {
     if (profile?.role !== 'admin' || !auth.currentUser) return;
     
-    const qD = query(collection(db, 'depositRequests'), where('status', '==', 'pending'), orderBy('createdAt', 'desc'));
+    const qD = query(collection(db, 'depositRequests'), orderBy('createdAt', 'desc'));
     const unsubD = onSnapshot(qD, (snapshot) => {
-      setDeposits(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as DepositRequest)));
+      setDeposits(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), collectionName: 'depositRequests' } as DepositRequest)));
     }, (error) => {
       handleFirestoreError(error, OperationType.LIST, 'depositRequests (admin)');
+    });
+
+    const qDv2 = query(collection(db, 'depositRequestsV2'), orderBy('createdAt', 'desc'));
+    const unsubDv2 = onSnapshot(qDv2, (snapshot) => {
+      console.log("AdminPanel: Loaded depositRequestsV2 snapshot size:", snapshot.size);
+      setDepositRequestsV2(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data(), collectionName: 'depositRequestsV2' } as DepositRequest)));
+    }, (error) => {
+      console.error("AdminPanel: depositRequestsV2 snapshot error:", error);
+      handleFirestoreError(error, OperationType.LIST, 'depositRequestsV2 (admin)');
     });
 
     const qW = query(collection(db, 'withdrawalRequests'), where('status', '==', 'pending'), orderBy('createdAt', 'desc'));
@@ -407,19 +510,8 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
       handleFirestoreError(error, OperationType.LIST, 'tournaments (admin)');
     });
 
-    return () => { unsubD(); unsubW(); unsubT(); };
+    return () => { unsubD(); unsubDv2(); unsubW(); unsubT(); };
   }, [profile]);
-
-  useEffect(() => {
-    if (settings) {
-      setApiKey(settings.geminiApiKey || '');
-      setAppVer(settings.appVersion || '1.0.0');
-      setUpLink(settings.updateLink || '');
-      setBkash(settings.bkashNumber || '');
-      setNagad(settings.nagadNumber || '');
-      setNotice(settings.notice || '');
-    }
-  }, [settings]);
 
   if (profile?.role !== 'admin') return null;
 
@@ -435,26 +527,36 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
         prize1: Number(prize1),
         prize2: Number(prize2),
         prize3: Number(prize3),
+        prize4: Number(prize4),
+        prize5: Number(prize5),
+        prize6: Number(prize6),
+        prize7: Number(prize7),
         winnerPrize: Number(winnerPrize),
         startTime: new Date(startTime).toISOString(),
         status: 'upcoming',
         maxPlayers: Number(maxPlayers),
-        registeredCount: 0,
         map,
         mode,
+        tournamentCategory,
+        thumbnailUrl,
         teamSize,
-        perKill: mode === 'BR Rank' ? Number(perKill) : 0,
+        allowSoloEntry,
+        perKill: mode === 'BR MATCH' ? Number(perKill) : 0,
         rules,
         roomId,
         roomPassword,
         createdBy: profile.uid,
-        createdAt: new Date().toISOString()
+        createdAt: new Date().toISOString(),
+        isActive: true,
+        registeredCount: 0
       });
       showSuccess("Tournament created successfully!");
       setTitle(''); setDescription(''); setEntryFee(0); setPrizePool(0); 
       setPrize1(0); setPrize2(0); setPrize3(0);
+      setPrize4(0); setPrize5(0); setPrize6(0); setPrize7(0);
       setWinnerPrize(0); setStartTime('');
       setRoomId(''); setRoomPassword('');
+      setThumbnailUrl('');
     } catch (error) {
       console.error("Failed to create tournament", error);
       showError("Failed to create tournament");
@@ -488,11 +590,16 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
 
       if (phoneNumbers.length > 0 && rId && rPass) {
         const message = `Tournament Room ID: ${rId}, Password: ${rPass}. Valid until: ${rExpiry}`;
-        await fetch('/api/send-sms', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phoneNumbers, message }),
-        });
+        try {
+          await fetch('/api/send-sms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phoneNumbers, message }),
+          });
+        } catch (err) {
+          console.error('SMS sending failed:', err);
+          // Don't show major error to user if only SMS fails after DB update succeeds
+        }
       }
 
       showSuccess("Room details updated successfully!");
@@ -502,49 +609,160 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
     }
   };
 
-  const handleDeleteTournament = (tId: string) => {
-    setTournamentToDelete(tId);
-    setShowDeleteModal(true);
-  };
-
-  const executeDelete = async () => {
-    if (!tournamentToDelete) return;
-    
+  const handleDeleteTournament = async (tId: string) => {
     try {
-      // 1. Delete associated registrations
-      const q = query(collection(db, 'registrations'), where('tournamentId', '==', tournamentToDelete));
+      // Get the tournament details first to know the entry fee
+      const tDoc = await getDoc(doc(db, 'tournaments', tId));
+      if (!tDoc.exists()) throw new Error("Tournament not found");
+      const tournament = tDoc.data() as Tournament;
+
+      // 1. Get associated registrations
+      const q = query(collection(db, 'registrations'), where('tournamentId', '==', tId));
       const snapshot = await getDocs(q);
+
+      // 2. Refund each player using a transaction for consistency
       for (const docSnap of snapshot.docs) {
-        await deleteDoc(doc(db, 'registrations', docSnap.id));
+        const reg = { id: docSnap.id, ...docSnap.data() } as Registration;
+        
+        await runTransaction(db, async (transaction) => {
+          const playerCount = reg.teammates && reg.teammates.length > 0 ? reg.teammates.length + 1 : 1;
+          const refundAmount = tournament.entryFee * playerCount;
+
+          // Refund user
+          const userRef = doc(db, 'users', reg.userId);
+          const userDoc = await transaction.get(userRef);
+
+          // Delete registration
+          transaction.delete(doc(db, 'registrations', reg.id));
+
+          if (userDoc.exists()) {
+            transaction.update(userRef, {
+              balance: increment(refundAmount)
+            });
+          }
+
+          // Add notification
+          const notificationRef = doc(collection(db, 'notifications'));
+          transaction.set(notificationRef, {
+            userId: reg.userId,
+            title: 'Tournament Cancelled',
+            message: `The tournament ${tournament.title} has been cancelled/deleted by admin. ${tournament.entryFee * playerCount} refunded.`,
+            type: 'warning',
+            isRead: false,
+            createdAt: new Date().toISOString()
+          });
+        });
       }
 
-      // 2. Delete the tournament
-      await deleteDoc(doc(db, 'tournaments', tournamentToDelete));
-      showSuccess("Tournament and associated registrations deleted successfully!");
-      setShowDeleteModal(false);
-      setTournamentToDelete(null);
-    } catch (error) {
+      // 3. Finally delete the tournament
+      await deleteDoc(doc(db, 'tournaments', tId));
+      
+      showSuccess("Tournament deleted and all players refunded successfully!");
+    } catch (error: any) {
       console.error(error);
-      showError("Failed to delete tournament");
+      showError(`Failed to delete tournament: ${error.message}`);
     }
   };
 
+  const renderDepositRequests = () => (
+    <div className="space-y-4">
+      <h2 className="text-xl font-black text-white">Deposit Requests</h2>
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-zinc-800/50">
+            <tr>
+              <th className="p-4 uppercase tracking-widest text-zinc-400">User</th>
+              <th className="p-4 uppercase tracking-widest text-zinc-400">Amount</th>
+              <th className="p-4 uppercase tracking-widest text-zinc-400">Status</th>
+              <th className="p-4 uppercase tracking-widest text-zinc-400">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {combinedDepositRequests.map(req => (
+              <tr key={req.id} className="border-t border-zinc-800 hover:bg-zinc-800/50 cursor-pointer" onClick={() => setSelectedDeposit(req)}>
+                <td className="p-4 font-bold text-white">{req.userDisplayName}</td>
+                <td className="p-4 text-orange-500 font-bold">{formatCurrency(req.amount)}</td>
+                <td className="p-4">
+                  <span className={cn("px-2 py-1 rounded text-[10px] font-bold uppercase", 
+                    req.status === 'pending' ? 'bg-orange-500/20 text-orange-500' :
+                    req.status === 'approved' ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500')}>{req.status}</span>
+                </td>
+                <td className="p-4">
+                  {req.status === 'pending' && (
+                    <div className="flex gap-2">
+                       <button onClick={(e) => { e.stopPropagation(); handleDepositAction(req, 'approved'); }} className="text-xs bg-green-600 hover:bg-green-700 px-3 py-1 rounded">Approve</button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {selectedDeposit && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-2xl w-full max-w-md">
+            <h3 className="text-lg font-bold text-white mb-4">Request Details</h3>
+            <div className="space-y-2 text-zinc-300">
+              <p>User: <span className="text-white font-bold">{selectedDeposit.userDisplayName}</span></p>
+              <p>Amount: <span className="text-orange-500 font-bold">{formatCurrency(selectedDeposit.amount)}</span></p>
+              <p>Transaction ID: <span className="text-white font-bold">{selectedDeposit.transactionId}</span></p>
+            </div>
+            <button onClick={() => setSelectedDeposit(null)} className="mt-6 w-full bg-zinc-800 py-2 rounded-xl text-white font-bold">Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   const handleDepositAction = async (deposit: DepositRequest, status: 'approved' | 'rejected') => {
+    console.log("handleDepositAction called", { deposit, status });
     try {
-      await updateDoc(doc(db, 'depositRequests', deposit.id), { status });
+      const coll = deposit.collectionName || 'depositRequestsV2';
+      const otherColl = coll === 'depositRequestsV2' ? 'depositRequests' : 'depositRequestsV2';
+      console.log("Attempting update", { collection: coll, otherCollection: otherColl, id: deposit.id });
+      let docRef = doc(db, coll, deposit.id);
+      
+      try {
+        await updateDoc(docRef, { status });
+        console.log("Update successful in primary collection");
+      } catch (err: any) {
+        console.log("Primary update failed, trying other collection", err.message);
+        if (err.message.includes('No document to update') || err.message.includes('not found')) {
+          docRef = doc(db, otherColl, deposit.id);
+          await updateDoc(docRef, { status });
+          console.log("Update successful in secondary collection");
+        } else {
+          throw err;
+        }
+      }
+      
       if (status === 'approved') {
-        await updateDoc(doc(db, 'users', deposit.userId), {
+        const userDocRef = doc(db, 'users', deposit.userId);
+        await updateDoc(userDocRef, {
           balance: increment(deposit.amount),
           totalDeposited: increment(deposit.amount)
         });
+        console.log("User balance updated");
       }
+      // Add notification for user
+      await addDoc(collection(db, 'notifications'), {
+        userId: deposit.userId,
+        title: `Deposit ${status === 'approved' ? 'Approved' : 'Rejected'}`,
+        message: `Your deposit request of ${formatCurrency(deposit.amount)} has been ${status}.`,
+        type: status === 'approved' ? 'success' : 'error',
+        isRead: false,
+        createdAt: new Date().toISOString()
+      });
+      console.log("Notification added");
       showSuccess(`Deposit ${status} successfully!`);
+      console.log("showSuccess called");
     } catch (error) {
       console.error(error);
-      showError("Failed to process deposit");
+      handleFirestoreError(error, OperationType.UPDATE, 'depositRequests');
+      showError(`Failed to process deposit: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-
   const handleWithdrawalAction = async (withdrawal: WithdrawalRequest, status: 'approved' | 'rejected') => {
     try {
       await updateDoc(doc(db, 'withdrawalRequests', withdrawal.id), { status });
@@ -579,6 +797,20 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
         notice: notice,
         externalCallbackUrl: extUrl,
         enableExternalForwarding: enableExt,
+        maintenanceMode: maintenanceMode,
+        maintenanceMessage: maintenanceMessage,
+        logoUrl,
+        appName,
+        heroBannerUrl,
+        categoryIconUrl,
+        imgbbApiKey: (() => {
+          let cleaned = imgbbKey.trim();
+          if (cleaned.includes('key=')) {
+            const m = cleaned.match(/[?&]key=([a-fA-F0-9]+)/);
+            if (m && m[1]) return m[1];
+          }
+          return cleaned.replace(/['"\[\]`\s]/g, '');
+        })(),
         updatedAt: new Date().toISOString()
       }, { merge: true });
       showSuccess("Settings updated successfully!");
@@ -592,6 +824,9 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
+      {profile.role === 'admin' && (
+        <AIAssistant profile={profile} settings={settings} formatCurrency={formatCurrency} />
+      )}
       <div className="flex flex-col lg:flex-row gap-8">
         
         {/* Sidebar Navigation */}
@@ -606,6 +841,16 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
             </div>
 
             <nav className="flex flex-col gap-2 bg-zinc-900/50 p-2 rounded-2xl border border-zinc-800/50">
+              <button 
+                onClick={() => setActiveTab('registrations')}
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
+                  activeTab === 'registrations' ? "bg-red-600 text-white shadow-lg shadow-red-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
+                )}
+              >
+                <Users className="w-4 h-4" />
+                Registrations
+              </button>
               <button 
                 onClick={() => setActiveTab('tournaments')}
                 className={cn(
@@ -637,6 +882,16 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                 Manage
               </button>
               <button 
+                onClick={() => setActiveTab('resultsManagement')}
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
+                  activeTab === 'resultsManagement' ? "bg-purple-600 text-white shadow-lg shadow-purple-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
+                )}
+              >
+                <Trophy className="w-4 h-4" />
+                Results Mgmt
+              </button>
+              <button 
                 onClick={() => setActiveTab('deposits')}
                 className={cn(
                   "w-full flex items-center justify-between px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
@@ -645,11 +900,23 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
               >
                 <div className="flex items-center gap-3">
                   <Wallet className="w-4 h-4" />
-                  Deposits
+                  Deposit History
                 </div>
-                {deposits.length > 0 && (
+              </button>
+              <button 
+                onClick={() => setActiveTab('depositRequests')}
+                className={cn(
+                  "w-full flex items-center justify-between px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
+                  activeTab === 'depositRequests' ? "bg-orange-600 text-white shadow-lg shadow-orange-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
+                )}
+              >
+                <div className="flex items-center gap-3">
+                  <Wallet className="w-4 h-4" />
+                  Deposit Requests
+                </div>
+                {combinedDepositRequests.filter(d => d.status === 'pending').length > 0 && (
                   <span className="w-5 h-5 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center animate-pulse">
-                    {deposits.length}
+                    {combinedDepositRequests.filter(d => d.status === 'pending').length}
                   </span>
                 )}
               </button>
@@ -679,6 +946,26 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
               >
                 <Smartphone className="w-4 h-4" />
                 Users
+              </button>
+              <button 
+                onClick={() => setActiveTab('newUsers')}
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
+                  activeTab === 'newUsers' ? "bg-orange-600 text-white shadow-lg shadow-orange-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
+                )}
+              >
+                <Users className="w-4 h-4" />
+                New Users
+              </button>
+              <button 
+                onClick={() => setActiveTab('reports')}
+                className={cn(
+                  "w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-widest transition-all",
+                  activeTab === 'reports' ? "bg-orange-600 text-white shadow-lg shadow-orange-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
+                )}
+              >
+                <AlertCircle className="w-4 h-4" />
+                Reports
               </button>
               <button 
                 onClick={() => setActiveTab('pool')}
@@ -746,12 +1033,12 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
               {activeTab === 'tournaments' ? (
                 <div className="space-y-6">
                   <div className="flex flex-wrap gap-2 p-1 bg-zinc-900/50 rounded-2xl border border-zinc-800/50 w-fit">
-                    {['BR Rank', 'CS Rank', 'Lone Wolf', 'Classic'].map((m) => (
+                    {['BR MATCH', 'BR RANK', 'BR SURVIVAL', 'CLASH SQUAD', 'CS 2 VS 2', 'LONE WOLF', 'DUO BR RANK', 'FREE MATCH'].map((m) => (
                       <button
                         key={m}
                         onClick={() => setMode(m)}
                         className={cn(
-                          "px-6 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
+                          "px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all",
                           mode === m ? "bg-orange-600 text-white shadow-lg shadow-orange-600/20" : "text-zinc-500 hover:text-white hover:bg-zinc-800"
                         )}
                       >
@@ -770,13 +1057,42 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       <div className="space-y-2">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Tournament Mode</label>
+                        <select 
+                          value={mode}
+                          onChange={(e) => setMode(e.target.value)}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500"
+                        >
+                          <option value="BR MATCH">BR MATCH</option>
+                          <option value="BR RANK">BR RANK</option>
+                          <option value="BR SURVIVAL">BR SURVIVAL</option>
+                          <option value="CLASH SQUAD">CLASH SQUAD</option>
+                          <option value="CS 2 VS 2">CS 2 VS 2</option>
+                          <option value="LONE WOLF">LONE WOLF</option>
+                          <option value="DUO BR RANK">DUO BR RANK</option>
+                          <option value="FREE MATCH">FREE MATCH</option>
+                        </select>
+                      </div>
+                      
+                      <div className="space-y-2">
+                        <ImagePicker 
+                          label="Tournament Thumbnail"
+                          value={thumbnailUrl}
+                          onChange={setThumbnailUrl}
+                          apiKey={settings?.imgbbApiKey}
+                          placeholder="Tournament Banner URL"
+                          aspectRatio="video"
+                        />
+                      </div>
+                      
+                      <div className="space-y-2">
                         <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Title</label>
                         <input 
                           required
                           type="text" 
                           value={title}
                           onChange={(e) => setTitle(e.target.value)}
-                          placeholder={mode === 'BR Rank' ? "e.g., BR Grand Tournament" : `e.g., ${mode} Special`}
+                          placeholder="e.g., BR Grand Tournament"
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500"
                         />
                       </div>
@@ -811,9 +1127,9 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                         />
                       </div>
 
-                      {mode === 'BR Rank' ? (
+                      {mode === 'BR RANK' ? (
                         <>
-                          <div className="grid grid-cols-3 gap-4 md:col-span-2">
+                          <div className="grid grid-cols-4 gap-4 md:col-span-2">
                             <div className="space-y-2">
                               <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">1st Prize</label>
                               <input 
@@ -838,6 +1154,42 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                                 type="number" 
                                 value={prize3 === 0 ? '' : prize3}
                                 onChange={(e) => setPrize3(e.target.value === '' ? 0 : Number(e.target.value))}
+                                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-orange-500 text-sm"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">4th Prize</label>
+                              <input 
+                                type="number" 
+                                value={prize4 === 0 ? '' : prize4}
+                                onChange={(e) => setPrize4(e.target.value === '' ? 0 : Number(e.target.value))}
+                                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-orange-500 text-sm"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">5th Prize</label>
+                              <input 
+                                type="number" 
+                                value={prize5 === 0 ? '' : prize5}
+                                onChange={(e) => setPrize5(e.target.value === '' ? 0 : Number(e.target.value))}
+                                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-orange-500 text-sm"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">6th Prize</label>
+                              <input 
+                                type="number" 
+                                value={prize6 === 0 ? '' : prize6}
+                                onChange={(e) => setPrize6(e.target.value === '' ? 0 : Number(e.target.value))}
+                                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-orange-500 text-sm"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">7th Prize</label>
+                              <input 
+                                type="number" 
+                                value={prize7 === 0 ? '' : prize7}
+                                onChange={(e) => setPrize7(e.target.value === '' ? 0 : Number(e.target.value))}
                                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-orange-500 text-sm"
                               />
                             </div>
@@ -882,11 +1234,13 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                           onChange={(e) => setMap(e.target.value)}
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500"
                         >
-                          <option>Bermuda</option>
-                          <option>Purgatory</option>
-                          <option>Kalahari</option>
-                          <option>Alpine</option>
-                          <option>Random Map</option>
+                          {(mode.includes('CS') || mode === 'Clash Squad') ? (
+                            CS_MAPS.map(m => <option key={m} value={m}>{m}</option>)
+                          ) : mode === 'LONE WOLF' ? (
+                            LONE_WOLF_MAPS.map(m => <option key={m} value={m}>{m}</option>)
+                          ) : (
+                            BR_MAPS.map(m => <option key={m} value={m}>{m}</option>)
+                          )}
                         </select>
                       </div>
                       <div className="space-y-2">
@@ -901,6 +1255,30 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                           <option value="Squad">Squad</option>
                         </select>
                       </div>
+
+                      {teamSize !== 'Solo' && (
+                        <div className="space-y-4 md:col-span-2 bg-zinc-950/30 p-4 rounded-xl border border-zinc-800/50">
+                          <div className="flex items-center justify-between">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block font-bold">Allow Solo/Individual Entry</label>
+                              <p className="text-[10px] text-zinc-600">Users can register alone even in {teamSize} tournaments.</p>
+                            </div>
+                            <button 
+                              type="button"
+                              onClick={() => setAllowSoloEntry(!allowSoloEntry)}
+                              className={cn(
+                                "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none",
+                                allowSoloEntry ? "bg-orange-600" : "bg-zinc-800"
+                              )}
+                            >
+                              <span className={cn(
+                                "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                                allowSoloEntry ? "translate-x-6" : "translate-x-1"
+                              )} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -933,28 +1311,232 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                     </button>
                   </form>
                 </div>
-      ) : activeTab === 'manage' ? (
-        <div className="space-y-4">
-          {tournaments.length === 0 ? (
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-12 text-center text-zinc-500">
-              No tournaments created yet.
+      ) : activeTab === 'depositRequests' ? (
+        <DepositRequestsList
+          depositRequestsV2={combinedDepositRequests}
+          formatCurrency={formatCurrency}
+          showSuccess={showSuccess}
+          showError={showError}
+          handleFirestoreError={handleFirestoreError}
+        />
+      ) : activeTab === 'registrations' ? (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
+            <div className="space-y-1">
+              <h2 className="text-3xl font-black text-white uppercase italic tracking-tight">Active <span className="text-red-600">Registrations</span></h2>
+              <p className="text-zinc-500 font-medium font-bold uppercase text-[10px] tracking-widest">Manage and Cancel participants across all matches</p>
             </div>
-          ) : (
-            tournaments.map(t => (
-              <TournamentManagementCard 
-                key={t.id} 
-                tournament={t} 
-                onUpdate={handleUpdateRoomWithSMS}
-                onDelete={handleDeleteTournament}
-                formatCurrency={formatCurrency}
-                apiKey={settings?.geminiApiKey || ''}
-                showError={showError}
-                showSuccess={showSuccess}
-                requestConfirm={requestConfirm}
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-2 flex items-center gap-3 w-full md:w-80">
+              <Search className="w-4 h-4 text-zinc-500" />
+              <input 
+                type="text" 
+                placeholder="Search Player ID or IGN..."
+                className="bg-transparent border-none focus:outline-none text-white text-xs w-full"
+                value={regSearchTerm}
+                onChange={(e) => setRegSearchTerm(e.target.value)}
               />
-            ))
-          )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4">
+            {allRegistrations.filter(r => {
+              const t = tournaments.find(tour => tour.id === r.tournamentId);
+              const search = regSearchTerm.toLowerCase();
+              return (
+                r.userDisplayName?.toLowerCase().includes(search) || 
+                r.freeFireId?.includes(search) ||
+                r.inGameName?.toLowerCase().includes(search) ||
+                t?.title?.toLowerCase().includes(search)
+              );
+            }).length === 0 ? (
+              <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-12 text-center text-zinc-500 font-bold uppercase text-xs">
+                No matching registrations found.
+              </div>
+            ) : (
+              allRegistrations.filter(r => {
+                const t = tournaments.find(tour => tour.id === r.tournamentId);
+                const search = regSearchTerm.toLowerCase();
+                return (
+                  r.userDisplayName?.toLowerCase().includes(search) || 
+                  r.freeFireId?.includes(search) ||
+                  r.inGameName?.toLowerCase().includes(search) ||
+                  t?.title?.toLowerCase().includes(search)
+                );
+              }).map(reg => (
+                <div key={reg.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:border-red-600/30 transition-all">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-zinc-950 rounded-2xl flex items-center justify-center border border-zinc-800 text-zinc-500">
+                      <Shield className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-lg font-black text-white">{reg.userDisplayName}</span>
+                        <span className="text-[10px] font-bold text-zinc-500 border border-zinc-800 px-2 py-0.5 rounded bg-zinc-950 uppercase">{reg.winnerStatus || 'PENDING'}</span>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 font-bold uppercase tracking-widest mt-1">
+                        Match: <span className="text-orange-500">{tournaments.find(t => t.id === reg.tournamentId)?.title || "Unknown Tournament"}</span>
+                      </p>
+                      <p className="text-[10px] text-zinc-500 font-medium uppercase mt-0.5">
+                        IGN: <span className="text-white">{reg.inGameName}</span> | ID: <span className="text-zinc-300">{reg.freeFireId}</span>
+                      </p>
+                      <p className="text-[9px] text-zinc-600 font-medium">Joined: {format(new Date(reg.registeredAt || new Date()), 'MMM d, h:mm a')}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <div className="text-right hidden md:block">
+                      <p className="text-[10px] text-zinc-600 font-bold uppercase">Match ID</p>
+                      <p className="text-xs text-zinc-400 font-mono">{reg.tournamentId.slice(-6)}</p>
+                    </div>
+                    <button 
+                      onClick={() => {
+                        requestConfirm(
+                          "Cancel Registration?", 
+                          `Cancel ${reg.userDisplayName}'s registration? This will refund their entry fee.`,
+                          async () => {
+                            try {
+                              const tDoc = await getDoc(doc(db, 'tournaments', reg.tournamentId));
+                              if (!tDoc.exists()) throw new Error("Tournament not found");
+                              const tData = tDoc.data() as Tournament;
+                              
+                              await runTransaction(db, async (transaction) => {
+                                const playerCount = reg.teammates?.length ? reg.teammates.length + 1 : 1;
+                                const refundAmount = tData.entryFee * playerCount;
+                                
+                                transaction.delete(doc(db, 'registrations', reg.id));
+                                transaction.update(doc(db, 'users', reg.userId), {
+                                  balance: increment(refundAmount)
+                                });
+                                transaction.update(doc(db, 'tournaments', reg.tournamentId), {
+                                  registeredCount: increment(-1)
+                                });
+                                
+                                const notifRef = doc(collection(db, 'notifications'));
+                                transaction.set(notifRef, {
+                                  userId: reg.userId,
+                                  title: 'Registration Cancelled',
+                                  message: `Registration for Match ID ${reg.tournamentId.slice(-6)} was cancelled by admin. ${formatCurrency(refundAmount)} refunded.`,
+                                  type: 'warning',
+                                  isRead: false,
+                                  createdAt: new Date().toISOString()
+                                });
+                              });
+                              showSuccess("Registration cancelled and refunded!");
+                            } catch (err: any) {
+                              showError(err.message || "Cancellation failed");
+                            }
+                          },
+                          true
+                        );
+                      }}
+                      className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-6 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all shadow-lg shadow-red-600/20"
+                    >
+                      <X className="w-4 h-4" />
+                      ক্যানসেল করুন
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
+      ) : activeTab === 'manage' ? (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-1">
+              <h2 className="text-3xl font-black text-white uppercase italic tracking-tight">Manage <span className="text-orange-600">Tournaments</span></h2>
+              <p className="text-zinc-500 text-xs font-bold uppercase tracking-widest">Control center for all active matches</p>
+            </div>
+            <button 
+              onClick={async () => {
+                if (!confirm("This will recount all registrations for all tournaments in history. Continue?")) return;
+                showSuccess("Syncing all tournaments...");
+                try {
+                  for (const t of historyTournaments) {
+                    const q = query(collection(db, 'registrations'), where('tournamentId', '==', t.id), where('status', '==', 'confirmed'));
+                    const snap = await getDocs(q);
+                    if (t.registeredCount !== snap.size) {
+                      await updateDoc(doc(db, 'tournaments', t.id), { registeredCount: snap.size });
+                    }
+                  }
+                  showSuccess("All counts synced successfully!");
+                } catch (error) {
+                  console.error(error);
+                  showError("Sync failed");
+                }
+              }}
+              className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-xl text-xs font-bold uppercase tracking-widest transition-all shadow-lg shadow-blue-600/20"
+            >
+              Sync All Counts
+            </button>
+          </div>
+
+          <div className="space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+            <h2 className="text-xl font-black text-white uppercase italic tracking-tight">Active Matches</h2>
+            <div className="flex flex-wrap gap-2">
+              <button 
+                onClick={() => setSelectedCategory('ALL')}
+                className={cn("px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-widest transition-all", 
+                  selectedCategory === 'ALL' ? "bg-orange-600 text-white" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+              >
+                All
+              </button>
+              {Array.from(new Set(tournaments.map(t => t.mode || 'Other'))).sort().map(cat => (
+                <button 
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={cn("px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-widest transition-all", 
+                    selectedCategory === cat ? "bg-orange-600 text-white" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-8">
+            {Object.entries(
+              tournaments.reduce((acc, t) => {
+                if (selectedCategory !== 'ALL' && t.mode !== selectedCategory) return acc;
+                const category = t.mode || 'Other';
+                if (!acc[category]) acc[category] = [];
+                acc[category].push(t);
+                return acc;
+              }, {} as Record<string, Tournament[]>)
+            ).sort((a,b) => a[0].localeCompare(b[0])).map(([category, tournamentList]) => (
+              <div key={category} className="space-y-4">
+                <h3 className="text-xl font-black text-white uppercase italic tracking-tight bg-zinc-900 border border-zinc-800 p-4 rounded-xl shadow-sm">
+                  {category}
+                </h3>
+                <div className="space-y-4">
+                  {tournamentList.map(t => (
+                    <TournamentManagementCard 
+                      key={t.id} 
+                      tournament={t} 
+                      onUpdate={handleUpdateRoomWithSMS}
+                      onDelete={handleDeleteTournament}
+                      formatCurrency={formatCurrency}
+                      apiKey={settings?.geminiApiKey || ''}
+                      showError={showError}
+                      showSuccess={showSuccess}
+                      requestConfirm={requestConfirm}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        </div>
+      ) : activeTab === 'resultsManagement' ? (
+        <TournamentResultsManager 
+          tournaments={historyTournaments.filter(t => t.status !== 'completed' || (t.completedAt && new Date(t.completedAt).getTime() > Date.now() - 12 * 60 * 60 * 1000))}
+          registrations={allRegistrations}
+          formatCurrency={formatCurrency}
+          showSuccess={showSuccess}
+          showError={showError}
+          requestConfirm={requestConfirm}
+        />
       ) : activeTab === 'pool' ? (
         <div className="space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
@@ -1014,6 +1596,133 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-4 md:col-span-2 bg-zinc-950/50 p-6 rounded-2xl border border-zinc-800/50">
+              <div className="flex items-center gap-2 mb-4">
+                <Sparkles className="w-4 h-4 text-orange-500" />
+                <h4 className="text-xs font-black text-white uppercase italic tracking-tight">App Branding & Visuals</h4>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Application Name</label>
+                  <input 
+                    type="text" 
+                    value={appName}
+                    onChange={(e) => setAppName(e.target.value)}
+                    placeholder="FF TOURNAMENT"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500 font-bold italic"
+                  />
+                </div>
+                
+                <ImagePicker 
+                  label="App Logo"
+                  value={logoUrl}
+                  onChange={setLogoUrl}
+                  apiKey={imgbbKey}
+                  aspectRatio="square"
+                />
+
+                <ImagePicker 
+                  label="Category Icon"
+                  value={categoryIconUrl}
+                  onChange={setCategoryIconUrl}
+                  apiKey={imgbbKey}
+                  aspectRatio="square"
+                />
+
+                <div className="space-y-3 bg-zinc-950/40 p-4 rounded-xl border border-zinc-800">
+                  <div>
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-1">
+                      ImgBB API Key (For Gallery Uploads)
+                    </label>
+                    <p className="text-[10px] text-zinc-400 leading-relaxed">
+                      গ্যালারি থেকে ফটো আপলোড করার জন্য <a href="https://api.imgbb.com/" target="_blank" rel="noopener noreferrer" className="text-orange-500 underline hover:text-orange-400 font-bold">api.imgbb.com</a> থেকে ৩২ অক্ষরের একটি API Key নিয়ে এখানে দিন। (To upload photos from your gallery, get a free 32-character API Key from <a href="https://api.imgbb.com/" target="_blank" rel="noopener noreferrer" className="text-orange-500 underline hover:text-orange-400 font-mono">api.imgbb.com</a>)
+                    </p>
+                  </div>
+                  <input 
+                    type="password" 
+                    value={imgbbKey}
+                    onChange={(e) => {
+                      let val = e.target.value.trim();
+                      const keyMatch = val.match(/[a-fA-F0-9]{32}/);
+                      if (keyMatch) {
+                        // Automatically extract if it looks like a URL or has extra chars
+                        if (val.length > 32 || val.includes('://') || val.includes('key=')) {
+                          val = keyMatch[0];
+                        }
+                      }
+                      setImgbbKey(val);
+                    }}
+                    placeholder="Enter ImgBB API Key"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500 font-mono text-xs"
+                  />
+                  
+                  {/* API Key Format Helper Badge */}
+                  {(() => {
+                    if (!imgbbKey) {
+                      return (
+                        <div className="text-[10px] text-zinc-500 flex items-center gap-1.5 font-bold italic bg-zinc-900 px-3 py-1.5 rounded-lg w-fit">
+                          <span className="w-2 h-2 rounded-full bg-zinc-600"></span>
+                          API Key format checker: Empty key. Please add a key to upload images.
+                        </div>
+                      );
+                    }
+                    
+                    let cleaned = imgbbKey.trim();
+                    let isUrl = false;
+                    if (cleaned.includes('key=')) {
+                      isUrl = true;
+                      const m = cleaned.match(/[?&]key=([a-fA-F0-9]+)/);
+                      if (m && m[1]) cleaned = m[1];
+                    } else if (cleaned.includes('api.imgbb.com') || cleaned.includes('://')) {
+                      isUrl = true;
+                    }
+                    
+                    cleaned = cleaned.replace(/['"\[\]`\s]/g, '');
+                    const isHex32 = /^[a-fA-F0-9]{32}$/.test(cleaned);
+                    
+                    if (isUrl) {
+                      return (
+                        <div className={`text-[10px] space-y-1 p-2.5 rounded-lg border ${isHex32 ? 'bg-emerald-950/20 text-emerald-500 border-emerald-900/30' : 'bg-amber-950/20 text-amber-500 border-amber-900/30'}`}>
+                          <p className="font-bold">{isHex32 ? '✅ Key Extracted Successfully' : '⚠️ Warning: You pasted a URL instead of just the key!'}</p>
+                          {isHex32 ? (
+                            <p className="text-[9px]">We found a valid 32-character key in your URL: <code className="bg-emerald-950/40 px-1 py-0.5 rounded text-white">{cleaned.substring(0, 6)}...{cleaned.substring(26)}</code>. Settings will use this key.</p>
+                          ) : (
+                            <p className="text-[9px]">Please go to <a href="https://api.imgbb.com/" target="_blank" rel="noopener noreferrer" className="underline font-bold">api.imgbb.com</a>, log in, copy only the 32-digit Key (under "Key" block, NOT the API endpoint URL).</p>
+                          )}
+                        </div>
+                      );
+                    }
+                    
+                    if (isHex32) {
+                      return (
+                        <div className="text-[10px] text-emerald-500 flex items-center gap-1.5 font-medium bg-emerald-950/20 border border-emerald-900/30 px-3 py-1.5 rounded-lg w-fit">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                          🟢 API Key format looks fully valid (32-character Hex)
+                        </div>
+                      );
+                    } else {
+                      return (
+                        <div className="text-[10px] space-y-1 bg-red-950/20 text-red-500 p-2.5 rounded-lg border border-red-900/30">
+                          <p className="font-bold">❌ Format Invalid: Your key is {cleaned.length} characters.</p>
+                          <p className="text-[9px]">An ImgBB API key must be exactly 32 letters (a-f) and numbers (0-9). Make sure you did not copy extra spaces or quotes.</p>
+                        </div>
+                      );
+                    }
+                  })()}
+                </div>
+                
+                <div className="space-y-2 md:col-span-2">
+                  <ImagePicker 
+                    label="Hero Banner (Home Page)"
+                    value={heroBannerUrl}
+                    onChange={setHeroBannerUrl}
+                    apiKey={imgbbKey}
+                    aspectRatio="video"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="space-y-2 md:col-span-2">
               <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Gemini API Key (Replace System)</label>
               <input 
@@ -1153,6 +1862,37 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
             />
           </div>
 
+          <div className="space-y-4 md:col-span-2 bg-zinc-950/50 p-6 rounded-2xl border border-zinc-800/50">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-orange-500" />
+                <h4 className="text-xs font-black text-white uppercase italic tracking-tight">Maintenance Mode</h4>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input 
+                  type="checkbox" 
+                  checked={maintenanceMode}
+                  onChange={(e) => setMaintenanceMode(e.target.checked)}
+                  className="sr-only peer" 
+                />
+                <div className="w-11 h-6 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-zinc-400 after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-600"></div>
+              </label>
+            </div>
+            
+            <div className="space-y-2">
+              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Maintenance Message</label>
+              <textarea 
+                value={maintenanceMessage}
+                onChange={(e) => setMaintenanceMessage(e.target.value)}
+                placeholder="The tournament system is currently being fixed. Please wait for a few hours."
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500"
+              />
+              <p className="text-[10px] text-zinc-600 italic">
+                This message will be shown to all regular users when maintenance mode is active.
+              </p>
+            </div>
+          </div>
+
           <button 
             disabled={savingSettings}
             className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-xl font-bold transition-all shadow-lg shadow-emerald-600/20"
@@ -1166,72 +1906,120 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <h2 className="text-3xl font-black text-white uppercase italic tracking-tight">Deposit <span className="text-orange-600">Requests</span></h2>
-                <div className="flex items-center gap-1.5 px-2 py-1 bg-orange-600/10 border border-orange-600/20 rounded-lg">
-                  <Sparkles className="w-3 h-3 text-orange-500" />
-                  <span className="text-[8px] font-black text-orange-500 uppercase tracking-widest">AI Control Active</span>
-                </div>
+                <h2 className="text-3xl font-black text-white uppercase italic tracking-tight">Deposit <span className="text-orange-600">History</span></h2>
               </div>
-              <p className="text-zinc-500 font-medium">Manage and verify user deposit requests using AI SMS parsing.</p>
+              <p className="text-zinc-500 font-medium">View all user deposit requests.</p>
             </div>
-            
-            <button 
-              onClick={() => setShowSMSModal({show: true, type: 'deposit'})}
-              className="flex items-center justify-center gap-2 bg-orange-600 hover:bg-orange-700 text-white px-6 py-3 rounded-xl font-bold transition-all shadow-lg shadow-orange-600/20"
-            >
-              <Clipboard className="w-5 h-5" />
-              PARSE SMS
-            </button>
           </div>
 
-          <div className="space-y-4">
-            {deposits.length === 0 ? (
-              <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-12 text-center text-zinc-500">
-                No pending deposit requests.
-              </div>
-            ) : (
-              deposits.map(dep => (
-              <div 
-                key={dep.id} 
-                onClick={() => setSelectedDeposit(dep)}
-                className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 flex flex-col md:flex-row justify-between items-center gap-6 cursor-pointer hover:border-orange-600/50 transition-all group"
-              >
-                <div className="space-y-1 text-center md:text-left">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-white font-bold text-lg group-hover:text-orange-500 transition-colors">{dep.userDisplayName}</h3>
-                    <ExternalLink className="w-3 h-3 text-zinc-600 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                  <div className="flex flex-wrap justify-center md:justify-start gap-3">
-                    <span className="text-orange-500 font-mono font-bold">{formatCurrency(dep.amount)}</span>
-                    <span className="text-zinc-500 uppercase text-xs font-bold">{dep.method}</span>
-                    <span className="text-zinc-500 text-xs">{format(new Date(dep.createdAt), 'MMM d, h:mm a')}</span>
-                  </div>
-                  <div className="pt-2 flex flex-col gap-1">
-                    <span className="text-[10px] text-zinc-600 uppercase font-bold">Quick View</span>
-                    <div className="flex gap-4">
-                      <span className="text-xs text-zinc-400">Sender: <span className="text-zinc-200">{dep.senderNumber}</span></span>
-                      <span className="text-xs text-zinc-400">TRX ID: <span className="text-zinc-200 font-mono">{dep.transactionId}</span></span>
+          <div className="space-y-8">
+            <div className="space-y-4">
+              <h3 className="text-lg font-black text-orange-500 uppercase tracking-tight italic">Pending Requests</h3>
+              {combinedDepositRequests.filter(d => d.status === 'pending').length === 0 ? (
+                <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-center text-zinc-600 font-bold uppercase text-xs">
+                  No pending deposit requests.
+                </div>
+              ) : (
+                combinedDepositRequests.filter(d => d.status === 'pending').map(dep => (
+                  <div 
+                    key={dep.id} 
+                    className="bg-zinc-900 border border-orange-600/30 rounded-3xl p-6 flex flex-col md:flex-row justify-between items-center gap-6 group"
+                  >
+                    <div className="space-y-1 text-center md:text-left">
+                      <div className="flex items-center gap-2">
+                        <h3 
+                          className="text-white font-bold text-lg cursor-pointer hover:text-orange-500 transition-colors"
+                          onClick={() => setSelectedDeposit(dep)}
+                        >{dep.userDisplayName}</h3>
+                        <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase bg-orange-600/20 text-orange-500">PENDING</span>
+                      </div>
+                      <div className="flex flex-wrap justify-center md:justify-start gap-3 text-xs">
+                        <span className="text-white font-mono font-bold">{formatCurrency(dep.amount)}</span>
+                        <span className="text-zinc-500 uppercase">{dep.method}</span>
+                        <span className="text-zinc-500">{format(new Date(dep.createdAt), 'MMM d, h:mm a')}</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-3">
+                      <button 
+                        onClick={() => handleDepositAction(dep, 'rejected')}
+                        className="px-6 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 rounded-xl font-bold transition-all text-xs"
+                      >
+                        Reject
+                      </button>
+                      <button 
+                        onClick={() => handleDepositAction(dep, 'approved')}
+                        className="px-6 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold transition-all text-xs"
+                      >
+                        Approve
+                      </button>
                     </div>
                   </div>
+                ))
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="text-lg font-black text-emerald-500 uppercase tracking-tight italic">Approved Deposits</h3>
+              {combinedDepositRequests.filter(d => d.status === 'approved').length === 0 ? (
+                <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-center text-zinc-600 font-bold uppercase text-xs">
+                  No approved deposits.
                 </div>
-                <div className="flex gap-3" onClick={e => e.stopPropagation()}>
-                  <button 
-                    onClick={() => handleDepositAction(dep, 'rejected')}
-                    className="px-6 py-2 bg-zinc-800 hover:bg-red-900/30 text-zinc-400 hover:text-red-500 rounded-xl font-bold transition-all"
+              ) : (
+                combinedDepositRequests.filter(d => d.status === 'approved').map(dep => (
+                  <div 
+                    key={dep.id} 
+                    className="bg-zinc-900 border border-emerald-900/30 rounded-3xl p-6 flex flex-col md:flex-row justify-between items-center gap-6 group hover:border-emerald-700 transition-all"
                   >
-                    Reject
-                  </button>
-                  <button 
-                    onClick={() => handleDepositAction(dep, 'approved')}
-                    className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold transition-all"
-                  >
-                    Approve
-                  </button>
+                    <div className="space-y-1 text-center md:text-left">
+                      <div className="flex items-center gap-2">
+                        <h3 
+                          className="text-white font-bold text-lg cursor-pointer hover:text-emerald-500 transition-colors"
+                          onClick={() => setSelectedDeposit(dep)}
+                        >{dep.userDisplayName}</h3>
+                        <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase bg-emerald-600/20 text-emerald-500">APPROVED</span>
+                      </div>
+                      <div className="flex flex-wrap justify-center md:justify-start gap-3 text-xs">
+                        <span className="text-white font-mono font-bold">{formatCurrency(dep.amount)}</span>
+                        <span className="text-zinc-500 uppercase">{dep.method}</span>
+                        <span className="text-zinc-500">{format(new Date(dep.createdAt), 'MMM d, h:mm a')}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="text-lg font-black text-red-500 uppercase tracking-tight italic">Rejected Deposits</h3>
+              {combinedDepositRequests.filter(d => d.status === 'rejected').length === 0 ? (
+                <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-center text-zinc-600 font-bold uppercase text-xs">
+                  No rejected deposits.
                 </div>
-              </div>
-            ))
-          )}
-        </div>
+              ) : (
+                combinedDepositRequests.filter(d => d.status === 'rejected').map(dep => (
+                  <div 
+                    key={dep.id} 
+                    className="bg-zinc-900 border border-red-900/30 rounded-3xl p-6 flex flex-col md:flex-row justify-between items-center gap-6 group hover:border-red-700 transition-all"
+                  >
+                    <div className="space-y-1 text-center md:text-left">
+                      <div className="flex items-center gap-2">
+                        <h3 
+                          className="text-white font-bold text-lg cursor-pointer hover:text-red-500 transition-colors"
+                          onClick={() => setSelectedDeposit(dep)}
+                        >{dep.userDisplayName}</h3>
+                        <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase bg-red-600/20 text-red-500">REJECTED</span>
+                      </div>
+                      <div className="flex flex-wrap justify-center md:justify-start gap-3 text-xs">
+                        <span className="text-white font-mono font-bold">{formatCurrency(dep.amount)}</span>
+                        <span className="text-zinc-500 uppercase">{dep.method}</span>
+                        <span className="text-zinc-500">{format(new Date(dep.createdAt), 'MMM d, h:mm a')}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
       </div>
       ) : activeTab === 'withdrawals' ? (
         <div className="space-y-6">
@@ -1352,9 +2140,128 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                       View Registered Players Form
                     </summary>
                     <div className="mt-4 space-y-2 border-t border-zinc-800 pt-4">
-                      <PlayerList tournamentId={t.id} />
+                      <PlayerList 
+                        tournamentId={t.id} 
+                        onCancelRegistration={async (reg) => {
+                          requestConfirm(
+                            "Cancel Registration?", 
+                            `Cancel ${reg.userDisplayName}'s registration? This will refund their entry fee.`,
+                            async () => {
+                              try {
+                                const tDoc = await getDoc(doc(db, 'tournaments', reg.tournamentId));
+                                if (!tDoc.exists()) throw new Error("Tournament not found");
+                                const tData = tDoc.data() as Tournament;
+                                
+                                await runTransaction(db, async (transaction) => {
+                                  const playerCount = reg.teammates?.length ? reg.teammates.length + 1 : 1;
+                                  const refundAmount = tData.entryFee * playerCount;
+                                  
+                                  transaction.delete(doc(db, 'registrations', reg.id));
+                                  transaction.update(doc(db, 'users', reg.userId), {
+                                    balance: increment(refundAmount)
+                                  });
+                                  transaction.update(doc(db, 'tournaments', reg.tournamentId), {
+                                    registeredCount: increment(-1)
+                                  });
+                                  
+                                  const notifRef = doc(collection(db, 'notifications'));
+                                  transaction.set(notifRef, {
+                                    userId: reg.userId,
+                                    title: 'Registration Cancelled',
+                                    message: `Registration for Match ID ${reg.tournamentId.slice(-6)} was cancelled by admin. ${formatCurrency(refundAmount)} refunded.`,
+                                    type: 'warning',
+                                    isRead: false,
+                                    createdAt: new Date().toISOString()
+                                  });
+                                });
+                                showSuccess("Registration cancelled and refunded!");
+                              } catch (err: any) {
+                                showError(err.message || "Cancellation failed");
+                              }
+                            },
+                            true
+                          );
+                        }}
+                      />
                     </div>
                   </details>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : activeTab === 'newUsers' ? (
+        <div className="space-y-6">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
+            <input 
+              type="text" 
+              placeholder="Search new users by name, email or UID..." 
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <div className="space-y-4">
+            {newUsers.filter(u => u.displayName.toLowerCase().includes(searchTerm.toLowerCase()) || u.email.toLowerCase().includes(searchTerm.toLowerCase()) || u.uid.includes(searchTerm)).length === 0 ? (
+              <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-12 text-center text-zinc-500">
+                No new users found.
+              </div>
+            ) : (
+              newUsers.filter(u => u.displayName.toLowerCase().includes(searchTerm.toLowerCase()) || u.email.toLowerCase().includes(searchTerm.toLowerCase()) || u.uid.includes(searchTerm)).map(u => (
+                <div key={u.uid} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col md:flex-row items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 w-full md:w-auto">
+                    {u.photoURL ? (
+                      <img 
+                        src={u.photoURL} 
+                        alt={u.displayName} 
+                        className="w-12 h-12 rounded-full border-2 border-zinc-800"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full border-2 border-zinc-800 bg-zinc-800 flex items-center justify-center">
+                        <Users className="w-6 h-6 text-zinc-600" />
+                      </div>
+                    )}
+                    <div>
+                      <h3 className="text-white font-bold flex items-center gap-2">
+                        {u.displayName}
+                        {u.role === 'admin' && <Shield className="w-3 h-3 text-orange-500" />}
+                        {u.isBanned && <span className="text-[10px] bg-red-500 text-white px-1.5 py-0.5 rounded uppercase">Banned</span>}
+                      </h3>
+                      <p className="text-xs text-zinc-500">{u.email}</p>
+                      <p className="text-[10px] text-zinc-600 font-mono mt-1">UID: {u.uid}</p>
+                      <p className="text-[10px] text-zinc-500 mt-1">Joined: {new Date(u.createdAt).toLocaleString()}</p>
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-center gap-4 w-full md:w-auto justify-between md:justify-end">
+                    <div className="text-right mr-4">
+                      <span className="text-[10px] text-zinc-600 font-bold uppercase tracking-widest block">Balance</span>
+                      <span className="text-orange-500 font-mono font-bold">{formatCurrency(u.balance)}</span>
+                    </div>
+                    
+                    <div className="flex gap-2">
+                      <button 
+                        onClick={() => setSelectedUser(u)}
+                        className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-bold uppercase transition-all border border-zinc-700"
+                      >
+                        Manage Balance
+                      </button>
+                      {u.role !== 'admin' && (
+                        <button 
+                          onClick={() => handleBanUser(u.uid, u.isBanned || false)}
+                          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all ${
+                            u.isBanned 
+                              ? "bg-emerald-600 hover:bg-emerald-700 text-white" 
+                              : "bg-red-600 hover:bg-red-700 text-white"
+                          }`}
+                        >
+                          {u.isBanned ? "Unban" : "Ban"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ))
             )}
@@ -1443,6 +2350,8 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
             )}
           </div>
         </div>
+      ) : activeTab === 'reports' ? (
+        <PlayerReports />
       ) : null}
     </motion.div>
   </AnimatePresence>
@@ -1580,12 +2489,42 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                 <span className="text-white font-bold">{selectedDeposit.userDisplayName}</span>
               </div>
               <div className="flex justify-between items-center">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">User ID</span>
+                <span className="text-zinc-300 text-xs font-mono">{selectedDeposit.userId}</span>
+              </div>
+              
+              {users.find(u => u.uid === selectedDeposit.userId) && (
+                <>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">User Email</span>
+                    <span className="text-zinc-300 text-xs">{users.find(u => u.uid === selectedDeposit.userId)?.email}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">User Balance</span>
+                    <span className="text-orange-500 font-bold">{formatCurrency(users.find(u => u.uid === selectedDeposit.userId)?.balance || 0)}</span>
+                  </div>
+                </>
+              )}
+
+              <div className="flex justify-between items-center">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Status</span>
+                <span className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase ${selectedDeposit.status === 'approved' ? 'bg-emerald-600/20 text-emerald-500' : 'bg-red-600/20 text-red-500'}`}>{selectedDeposit.status}</span>
+              </div>
+              <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Amount</span>
                 <span className="text-2xl font-mono font-black text-orange-500">{formatCurrency(selectedDeposit.amount)}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Method</span>
                 <span className="text-white font-bold uppercase">{selectedDeposit.method}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Transaction ID</span>
+                <span className="text-white font-mono">{selectedDeposit.transactionId}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Sender Number</span>
+                <span className="text-white font-mono">{selectedDeposit.senderNumber}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">Date</span>
@@ -1693,13 +2632,19 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                   onClick={() => setBalanceAction('add')}
                   className={`flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all ${balanceAction === 'add' ? 'bg-emerald-600 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
                 >
-                  Add Money
+                  Add
                 </button>
                 <button 
                   onClick={() => setBalanceAction('subtract')}
                   className={`flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all ${balanceAction === 'subtract' ? 'bg-red-600 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
                 >
-                  Subtract Money
+                  Sub
+                </button>
+                <button 
+                  onClick={() => setBalanceAction('set')}
+                  className={`flex-1 py-2 rounded-lg text-xs font-bold uppercase transition-all ${balanceAction === 'set' ? 'bg-orange-600 text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
+                >
+                  Set
                 </button>
               </div>
 
@@ -1707,7 +2652,7 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                 <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest ml-1">Amount (BDT)</label>
                 <input 
                   type="number" 
-                  value={balanceAmount === 0 ? '' : balanceAmount}
+                  value={balanceAmount}
                   onChange={(e) => setBalanceAmount(Number(e.target.value))}
                   placeholder="Enter amount"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white font-bold focus:outline-none focus:border-orange-500"
@@ -1717,14 +2662,16 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
 
             <button 
               onClick={handleUpdateBalance}
-              disabled={balanceAmount <= 0}
+              disabled={balanceAmount < 0}
               className={`w-full py-4 rounded-2xl font-black uppercase tracking-widest transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                 balanceAction === 'add' 
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20' 
-                  : 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/20'
+                  : balanceAction === 'set'
+                    ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-orange-600/20'
+                    : 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/20'
               }`}
             >
-              {balanceAction === 'add' ? 'Add to Balance' : 'Subtract from Balance'}
+              {balanceAction === 'add' ? 'Add to Balance' : balanceAction === 'set' ? 'Set Balance' : 'Subtract from Balance'}
             </button>
           </div>
         </motion.div>
@@ -1747,32 +2694,7 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
         onClose={() => setToast(prev => ({ ...prev, show: false }))}
       />
 
-      {/* Delete Confirmation Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm" onClick={() => setShowDeleteModal(false)}>
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl p-6 space-y-6" onClick={e => e.stopPropagation()}>
-            <div className="text-center space-y-2">
-              <h3 className="text-xl font-black text-white uppercase italic tracking-tighter">Delete Tournament?</h3>
-              <p className="text-xs text-zinc-500 font-bold uppercase tracking-widest">This action cannot be undone</p>
-            </div>
-            
-            <div className="flex gap-3">
-              <button 
-                onClick={() => setShowDeleteModal(false)}
-                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 py-3 rounded-xl text-xs font-bold uppercase transition-all"
-              >
-                Cancel
-              </button>
-              <button 
-                onClick={executeDelete}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-xl text-xs font-bold uppercase transition-all shadow-lg shadow-red-600/20"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+
       {/* Generic Confirmation Modal */}
       {confirmModal.show && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm" onClick={() => setConfirmModal(prev => ({ ...prev, show: false }))}>
@@ -1790,8 +2712,12 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
                 Cancel
               </button>
               <button 
-                onClick={() => {
-                  confirmModal.onConfirm();
+                onClick={async () => {
+                  try {
+                    await confirmModal.onConfirm();
+                  } catch (err) {
+                    console.error("Confirmation action failed:", err);
+                  }
                   setConfirmModal(prev => ({ ...prev, show: false }));
                 }}
                 className={`flex-1 py-3 rounded-xl text-xs font-bold uppercase transition-all shadow-lg ${
@@ -1811,578 +2737,5 @@ const AdminPanel = ({ profile, settings, handleFirestoreError, formatCurrency }:
 </div>
     );
   };
-
-const PlayerList = ({ tournamentId }: { tournamentId: string }) => {
-  const [players, setPlayers] = useState<Registration[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, 'registrations'), where('tournamentId', '==', tournamentId));
-    const unsub = onSnapshot(q, (snap) => {
-      setPlayers(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration)));
-      setLoading(false);
-    });
-    return unsub;
-  }, [tournamentId]);
-
-  if (loading) return <div className="text-[10px] text-zinc-700 uppercase font-bold animate-pulse">Loading players...</div>;
-  if (players.length === 0) return <div className="text-[10px] text-zinc-700 uppercase font-bold">No players registered.</div>;
-
-  return (
-    <div className="grid grid-cols-1 gap-2">
-      {players.map((p, i) => (
-        <div key={p.id} className="flex items-center justify-between bg-zinc-950/50 p-3 rounded-xl border border-zinc-800/50">
-          <div className="flex items-center gap-3">
-            <span className="text-[10px] font-black text-zinc-700 w-4">{i + 1}</span>
-            <div>
-              <span className="text-xs font-bold text-zinc-300 block">{p.userDisplayName}</span>
-              <span className="text-[9px] text-zinc-600 font-mono uppercase">FF ID: {p.freeFireId} | IGN: {p.inGameName}</span>
-            </div>
-          </div>
-          <div className="text-right flex flex-col items-end gap-1">
-            <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded ${
-              p.winnerStatus === 'win' ? 'bg-emerald-500/10 text-emerald-500' :
-              p.winnerStatus === 'loss' ? 'bg-red-500/10 text-red-500' :
-              'bg-zinc-800 text-zinc-600'
-            }`}>
-              {p.winnerStatus || 'Pending'}
-            </span>
-            {(p.kills !== undefined || p.winnings !== undefined) && (
-              <div className="flex gap-2 text-[9px] font-bold">
-                <span className="text-zinc-500">K: <span className="text-white">{p.kills || 0}</span></span>
-                <span className="text-zinc-500">W: <span className="text-orange-500">{p.winnings || 0} BDT</span></span>
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-};
-
-const RegistrationRow = ({ 
-  reg, 
-  onUpdateKills, 
-  onUpdateWinnerStatus, 
-  onDelete, 
-  onUpdateWinnings, 
-  onDistributePrize, 
-  showError,
-  formatCurrency,
-  requestConfirm
-}: {
-  reg: Registration,
-  onUpdateKills: (id: string, kills: number) => void,
-  onUpdateWinnerStatus: (id: string, status: 'win' | 'loss') => void,
-  onDelete: (id: string) => void,
-  onUpdateWinnings: (id: string, winnings: number) => void,
-  onDistributePrize: (reg: Registration, amount: number) => void,
-  showError: (msg: string) => void,
-  formatCurrency: (amount: number) => string,
-  requestConfirm: (title: string, message: string, onConfirm: () => void, isDestructive?: boolean) => void
-}) => {
-  const [winningsInput, setWinningsInput] = useState(reg.winnings?.toString() || '0');
-
-  // Sync local state with prop if prop changes (e.g. from external update)
-  // But only if not currently editing? No, simple sync is safer for now, 
-  // though it might conflict if typing while update comes in. 
-  // Given real-time updates, we should be careful. 
-  // For now, let's initialize once or use a key.
-  // Actually, let's just use local state for the input value and update on blur.
-  
-  const handleBlur = () => {
-    const val = Number(winningsInput);
-    if (!isNaN(val) && val !== reg.winnings) {
-      onUpdateWinnings(reg.id, val);
-    }
-  };
-
-  return (
-    <div className="bg-zinc-950 p-4 rounded-2xl border border-zinc-800 space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex-1">
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-bold text-white block">{reg.userDisplayName}</span>
-            <div className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1">
-              <span className="text-[9px] font-bold text-zinc-500 uppercase">Kills:</span>
-              <select 
-                value={reg.kills || 0}
-                onChange={(e) => onUpdateKills(reg.id, Number(e.target.value))}
-                className="bg-transparent text-orange-500 text-xs font-bold focus:outline-none cursor-pointer"
-              >
-                {Array.from({ length: 101 }, (_, i) => (
-                  <option key={i} value={i} className="bg-zinc-950 text-white">{i}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <span className="text-[10px] text-zinc-500 font-mono uppercase">IGN: {reg.inGameName}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button 
-            onClick={() => onUpdateWinnerStatus(reg.id, 'win')}
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase transition-all ${reg.winnerStatus === 'win' ? 'bg-emerald-600 text-white' : 'bg-zinc-800 text-zinc-500 hover:text-zinc-300'}`}
-          >
-            Win
-          </button>
-          <button 
-            onClick={() => onUpdateWinnerStatus(reg.id, 'loss')}
-            className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase transition-all ${reg.winnerStatus === 'loss' ? 'bg-red-600 text-white' : 'bg-zinc-800 text-zinc-500 hover:text-zinc-300'}`}
-          >
-            Loss
-          </button>
-          <button 
-            onClick={() => {
-              requestConfirm(
-                "Delete Registration?",
-                "Are you sure you want to delete this registration? This action cannot be undone.",
-                () => onDelete(reg.id),
-                true
-              );
-            }}
-            className="bg-red-900/20 hover:bg-red-900/40 text-red-500 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase border border-red-500/20 transition-all"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3">
-        <div className="space-y-1">
-          <label className="text-[9px] font-bold text-zinc-600 uppercase tracking-widest ml-1">Winnings (BDT)</label>
-          <div className="flex items-center gap-2">
-            <input 
-              type="number"
-              value={winningsInput}
-              onChange={(e) => setWinningsInput(e.target.value)}
-              onBlur={handleBlur}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-orange-500"
-            />
-          </div>
-        </div>
-      </div>
-
-      {reg.winnerStatus === 'win' && (
-        <button 
-          onClick={() => {
-            const amount = Number(winningsInput);
-            if (amount > 0) {
-              onDistributePrize(reg, amount);
-            } else {
-              showError(`Please set winnings amount for ${reg.userDisplayName} first!`);
-            }
-          }}
-          className="w-full bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-xl text-[10px] font-bold uppercase shadow-lg shadow-orange-600/20 transition-all"
-        >
-          Add to Wallet Balance
-        </button>
-      )}
-    </div>
-  );
-};
-
-const TournamentManagementCard = ({ tournament, onUpdate, onDelete, formatCurrency, apiKey, showError, showSuccess, requestConfirm }: { 
-  tournament: Tournament, 
-  onUpdate: (id: string, rid: string, rpass: string, rexpiry: string) => void,
-  onDelete: (id: string) => void,
-  formatCurrency: (amount: number) => string,
-  apiKey?: string,
-  showError: (msg: string) => void,
-  showSuccess: (msg: string) => void,
-  requestConfirm: (title: string, message: string, onConfirm: () => void, isDestructive?: boolean) => void
-}) => {
-  const [rid, setRid] = useState(tournament.roomId || '');
-  const [rpass, setRpass] = useState(tournament.roomPassword || '');
-  const [rexpiry, setRexpiry] = useState(tournament.roomExpiryTime || '');
-  const [showAI, setShowAI] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [distributing, setDistributing] = useState(false);
-  const [registrations, setRegistrations] = useState<Registration[]>([]);
-
-  useEffect(() => {
-    const q = query(collection(db, 'registrations'), where('tournamentId', '==', tournament.id));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      setRegistrations(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration)));
-    });
-    return unsubscribe;
-  }, [tournament.id]);
-
-  const handleUpdateWinnerStatus = async (regId: string, status: 'win' | 'loss') => {
-    try {
-      await updateDoc(doc(db, 'registrations', regId), { winnerStatus: status });
-      showSuccess(`Player marked as ${status.toUpperCase()}!`);
-    } catch (error) {
-      console.error(error);
-      showError("Failed to update status");
-    }
-  };
-
-  const handleUpdateKills = async (regId: string, kills: number) => {
-    try {
-      await updateDoc(doc(db, 'registrations', regId), { kills });
-      showSuccess("Kills updated!");
-    } catch (error) {
-      console.error(error);
-      showError("Failed to update kills");
-    }
-  };
-
-  const handleUpdateWinnings = async (regId: string, winnings: number) => {
-    try {
-      await updateDoc(doc(db, 'registrations', regId), { winnings });
-      showSuccess("Winnings updated!");
-    } catch (error) {
-      console.error(error);
-      showError("Failed to update winnings");
-    }
-  };
-
-  const handleCompleteTournament = async () => {
-    requestConfirm(
-      "Complete Tournament?",
-      "Are you sure you want to mark this tournament as completed? This will move it to the Results section.",
-      async () => {
-        try {
-          await updateDoc(doc(db, 'tournaments', tournament.id), { status: 'completed' });
-          showSuccess("Tournament marked as completed!");
-        } catch (error) {
-          console.error(error);
-          showError("Failed to complete tournament");
-        }
-      }
-    );
-  };
-
-  const handleDeleteRegistration = async (regId: string) => {
-    try {
-      await deleteDoc(doc(db, 'registrations', regId));
-      await updateDoc(doc(db, 'tournaments', tournament.id), {
-        registeredCount: increment(-1)
-      });
-      showSuccess("Registration deleted!");
-    } catch (error) {
-      console.error(error);
-      showError("Failed to delete registration");
-    }
-  };
-
-  const handleDistributePrize = async (reg: Registration, amount: number) => {
-    try {
-      await updateDoc(doc(db, 'users', reg.userId), {
-        balance: increment(amount),
-        totalWon: increment(amount)
-      });
-      await addDoc(collection(db, 'winners'), {
-        tournamentId: tournament.id,
-        tournamentTitle: tournament.title,
-        userId: reg.userId,
-        userDisplayName: reg.userDisplayName,
-        amount: amount,
-        createdAt: new Date().toISOString()
-      });
-      showSuccess(`Prize of ${formatCurrency(amount)} distributed to ${reg.userDisplayName}!`);
-    } catch (error) {
-      console.error(error);
-      showError("Failed to distribute prize");
-    }
-  };
-
-  const handleSendRoomSMS = async () => {
-    if (!rid || !rpass) {
-      showError("Please set Room ID and Password first.");
-      return;
-    }
-    
-    requestConfirm(
-      "Send Room Details via SMS?",
-      `This will send the Room ID and Password to all ${registrations.length} registered players. Continue?`,
-      async () => {
-        try {
-          const phoneNumbers: string[] = [];
-          for (const reg of registrations) {
-            const userDoc = await getDoc(doc(db, 'users', reg.userId));
-            if (userDoc.exists()) {
-              const userData = userDoc.data() as UserProfile;
-              if (userData.phoneNumber) {
-                phoneNumbers.push(userData.phoneNumber);
-              }
-            }
-          }
-
-          if (phoneNumbers.length > 0) {
-            const message = `Match Room ID: ${rid}, Password: ${rpass}. Valid until: ${rexpiry || 'Match Start'}`;
-            await fetch('/api/send-sms', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ phoneNumbers, message }),
-            });
-            showSuccess(`SMS sent to ${phoneNumbers.length} players!`);
-          } else {
-            showError("No valid phone numbers found for registered players.");
-          }
-        } catch (error) {
-          console.error(error);
-          showError("Failed to send SMS.");
-        }
-      }
-    );
-  };
-
-  const handleAIDistribution = async () => {
-    if (!apiKey) {
-      showError("Please set Gemini API Key in Settings first.");
-      return;
-    }
-    if (!aiPrompt.trim()) {
-      showError("Please enter the distribution instructions.");
-      return;
-    }
-
-    setDistributing(true);
-    try {
-      // 1. Fetch registrations for this tournament
-      const q = query(collection(db, 'registrations'), where('tournamentId', '==', tournament.id));
-      const snapshot = await getDocs(q);
-      const registrations = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Registration));
-
-      if (registrations.length === 0) {
-        showError("No players registered for this tournament.");
-        setDistributing(false);
-        return;
-      }
-
-      // 2. Call Gemini AI to parse the prompt
-      const ai = new GoogleGenAI({ apiKey });
-      const prompt = `
-        You are an AI assistant for a gaming tournament app. 
-        The admin wants to distribute prizes based on the following instruction: "${aiPrompt}"
-        
-        Here is the list of registered players (Free Fire IDs):
-        ${registrations.map(r => r.freeFireId).join(', ')}
-
-        Match the Free Fire IDs from the admin's instruction to the registered players.
-        Return a JSON array of objects, where each object has:
-        - "freeFireId": the exact Free Fire ID of the winner.
-        - "amount": the amount of money to reward them (number).
-      `;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                freeFireId: { type: Type.STRING },
-                amount: { type: Type.NUMBER }
-              },
-              required: ["freeFireId", "amount"]
-            }
-          }
-        }
-      });
-
-      const resultText = response.text;
-      if (!resultText) throw new Error("Empty response from AI");
-      
-      const distributionPlan: { freeFireId: string, amount: number }[] = JSON.parse(resultText);
-
-      if (distributionPlan.length === 0) {
-        showError("AI could not find any matching players or amounts from your instruction.");
-        setDistributing(false);
-        return;
-      }
-
-      // 3. Process the distribution
-      let successCount = 0;
-      for (const plan of distributionPlan) {
-        const reg = registrations.find(r => r.freeFireId.toLowerCase() === plan.freeFireId.toLowerCase());
-        if (reg) {
-          await updateDoc(doc(db, 'users', reg.userId), {
-            balance: increment(plan.amount),
-            totalWon: increment(plan.amount)
-          });
-          // Store winner info
-          await addDoc(collection(db, 'winners'), {
-            tournamentId: tournament.id,
-            tournamentTitle: tournament.title,
-            userId: reg.userId,
-            userDisplayName: reg.userDisplayName,
-            amount: plan.amount,
-            createdAt: new Date().toISOString()
-          });
-          successCount++;
-        }
-      }
-
-      // 4. Mark tournament as completed
-      await updateDoc(doc(db, 'tournaments', tournament.id), {
-        status: 'completed'
-      });
-
-      showSuccess(`Successfully distributed prizes to ${successCount} players! Tournament marked as completed.`);
-      setShowAI(false);
-      setAiPrompt('');
-    } catch (error) {
-      console.error("AI Distribution failed:", error);
-      showError("Failed to distribute prizes. Please check the instruction and try again.");
-    } finally {
-      setDistributing(false);
-    }
-  };
-
-  return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 space-y-4">
-      <div className="flex justify-between items-start">
-        <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-white font-bold">{tournament.title}</h3>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                  tournament.status === 'completed' ? 'bg-emerald-500/20 text-emerald-500' :
-                  tournament.status === 'ongoing' ? 'bg-blue-500/20 text-blue-500' :
-                  'bg-orange-500/20 text-orange-500'
-                }`}>
-                  {tournament.status}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase">
-                  {registrations.length} / {tournament.maxPlayers} Joined
-                </span>
-              </div>
-          <p className="text-xs text-zinc-500 uppercase font-bold tracking-widest mt-1">
-            {tournament.mode} • {tournament.teamSize} • {tournament.map} • {format(new Date(tournament.startTime), 'MMM d, h:mm a')}
-          </p>
-        </div>
-        <span className="text-orange-500 font-mono font-bold text-sm">
-          {formatCurrency(tournament.entryFee)}
-          {tournament.mode === 'BR Rank' && (
-            <div className="text-[9px] text-zinc-600 text-right mt-1 space-y-0.5">
-              {tournament.prize1 && <div>1st: {formatCurrency(tournament.prize1)}</div>}
-              {tournament.prize2 && <div>2nd: {formatCurrency(tournament.prize2)}</div>}
-              {tournament.prize3 && <div>3rd: {formatCurrency(tournament.prize3)}</div>}
-            </div>
-          )}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="space-y-1">
-          <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest ml-1">Room ID</label>
-          <input 
-            type="text" 
-            value={rid}
-            onChange={(e) => setRid(e.target.value)}
-            placeholder="Not set"
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-orange-500"
-          />
-        </div>
-        <div className="space-y-1">
-          <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest ml-1">Room Password</label>
-          <input 
-            type="text" 
-            value={rpass}
-            onChange={(e) => setRpass(e.target.value)}
-            placeholder="Not set"
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-orange-500"
-          />
-        </div>
-        <div className="space-y-1 md:col-span-2">
-          <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest ml-1">Room Validity Time (e.g., 10:30 PM)</label>
-          <input 
-            type="text" 
-            value={rexpiry}
-            onChange={(e) => setRexpiry(e.target.value)}
-            placeholder="e.g., Valid until 10:30 PM"
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-2 text-white text-sm focus:outline-none focus:border-orange-500"
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <button 
-          onClick={() => onUpdate(tournament.id, rid, rpass, rexpiry)}
-          className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white py-2 rounded-xl text-xs font-bold uppercase transition-all border border-zinc-700"
-        >
-          Save Details
-        </button>
-        <button 
-          onClick={handleSendRoomSMS}
-          className="flex-1 bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-xl text-xs font-bold uppercase transition-all shadow-lg shadow-orange-600/20 flex items-center justify-center gap-2"
-        >
-          <Smartphone className="w-3 h-3" />
-          Send SMS
-        </button>
-        <button 
-          onClick={() => {
-            setRid('');
-            setRpass('');
-            setRexpiry('');
-            onUpdate(tournament.id, '', '', '');
-          }}
-          className="bg-zinc-800 hover:bg-red-900/40 text-zinc-400 hover:text-red-400 px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all border border-zinc-700"
-        >
-          Clear
-        </button>
-        <button 
-          onClick={() => onDelete(tournament.id)}
-          className="bg-red-900/20 hover:bg-red-900/40 text-red-400 px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all border border-red-500/20"
-        >
-          Delete
-        </button>
-        {tournament.status !== 'completed' && (
-          <button 
-            onClick={handleCompleteTournament}
-            className="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all border border-emerald-500/20"
-          >
-            Complete Match
-          </button>
-        )}
-      </div>
-
-      {showAI && tournament.status !== 'completed' && (
-        <div className="mt-4 p-4 bg-indigo-950/30 border border-indigo-500/20 rounded-2xl space-y-3">
-          <div className="flex items-center gap-2 text-indigo-400 mb-2">
-            <Sparkles className="w-4 h-4" />
-            <span className="text-xs font-bold uppercase tracking-widest">AI Prize Distribution</span>
-          </div>
-          <textarea 
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder="e.g., Give 500 to Ninja99 and 300 to ProGamer"
-            rows={2}
-            className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-indigo-500 text-sm"
-          />
-          <button 
-            onClick={handleAIDistribution}
-            disabled={distributing}
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl text-xs font-bold uppercase transition-all shadow-lg shadow-indigo-600/20"
-          >
-            {distributing ? 'Processing with AI...' : 'Distribute Prizes & Complete'}
-          </button>
-        </div>
-      )}
-
-      <div className="mt-6 space-y-4">
-        <h4 className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Players & Results Management</h4>
-        {registrations.map(reg => (
-          <RegistrationRow
-            key={reg.id}
-            reg={reg}
-            onUpdateKills={handleUpdateKills}
-            onUpdateWinnerStatus={handleUpdateWinnerStatus}
-            onDelete={handleDeleteRegistration}
-            onUpdateWinnings={handleUpdateWinnings}
-            onDistributePrize={handleDistributePrize}
-            showError={showError}
-            formatCurrency={formatCurrency}
-            requestConfirm={requestConfirm}
-          />
-        ))}
-      </div>
-    </div>
-  );
-};
 
 export default AdminPanel;

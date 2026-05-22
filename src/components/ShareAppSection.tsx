@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { 
   Share2, 
   Copy, 
@@ -10,13 +10,20 @@ import {
 
 const ShareAppSection = () => {
   const [copied, setCopied] = useState(false);
-  // Use the Shared App URL for sharing
-  const appUrl = 'https://ais-pre-htn3jf7uwxpguhuon5gn3w-622628962171.asia-southeast1.run.app';
+  // Use the canonical URL for sharing
+  // When running in AI Studio, window.location.origin points to the app's URL
+  // We want to ensure we're sharing the base URL without internal paths if any
+  const appUrl = window.location.origin;
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(appUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    // If we're in the AI Studio editor, origin is the app's internal URL
+    // which starts with ais-dev- or ais-pre-. This is the correct link to share.
+    navigator.clipboard.writeText(appUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }).catch(err => {
+      console.warn("Clipboard copy failed:", err);
+    });
   };
 
   const handleWhatsAppShare = () => {
@@ -54,13 +61,18 @@ const ShareAppSection = () => {
               Share & Invite <br />
               <span className="text-orange-600">Your Friends</span>
             </h2>
-            <p className="text-zinc-500 text-lg">
-              আপনার বন্ধুদের ইনভাইট করুন এবং একসাথে টুর্নামেন্ট খেলুন। শেয়ার করতে নিচের বাটনগুলো ব্যবহার করুন।
-              <br/>
-              <span className="text-xs text-orange-500 font-bold uppercase tracking-widest mt-2 block">
-                সতর্কতা: ব্রাউজারের লিংক কপি করবেন না। বন্ধুদের সাথে শেয়ার করতে নিচের বাটনগুলো ব্যবহার করুন।
-              </span>
-            </p>
+            <div className="space-y-3">
+              <p className="text-zinc-500 text-lg">
+                আপনার বন্ধুদের ইনভাইট করুন এবং একসাথে টুর্নামেন্ট খেলুন। শেয়ার করতে নিচের বাটনগুলো ব্যবহার করুন।
+              </p>
+              <div className="bg-orange-500/10 border border-orange-500/20 p-4 rounded-2xl">
+                <p className="text-[10px] text-orange-500 font-black uppercase tracking-[0.2em] mb-1">সতর্ক বার্তা / WARNING</p>
+                <p className="text-xs text-zinc-300 leading-relaxed font-medium">
+                  উপরে ব্রাউজারের অ্যাড্রেস বার থেকে লিঙ্ক কপি করবেন না। সেটি শেয়ার করলে "Page Not Found" দেখাবে। 
+                  <span className="text-orange-500 font-bold ml-1 italic">শুধুমাত্র নিচের বাটনগুলো ব্যবহার করে শেয়ার করুন।</span>
+                </p>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-4">

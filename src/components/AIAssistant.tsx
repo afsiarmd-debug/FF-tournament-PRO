@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { MessageSquare, Send, X, Bot, User, Sparkles, Loader2, Mic } from 'lucide-react';
 import { 
   collection, 
@@ -8,7 +8,9 @@ import {
   getDocs, 
   updateDoc, 
   doc, 
-  increment 
+  increment,
+  addDoc,
+  deleteDoc
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -108,8 +110,37 @@ Paste any Bkash/Nagad/Rocket SMS here, and I'll automatically find and process t
     setIsLoading(true);
 
     try {
-      const ai = new GoogleGenAI({ apiKey: settings.geminiApiKey });
+      const apiKey = settings?.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        throw new Error("Gemini API key is missing.");
+      }
+      const ai = new GoogleGenAI({ apiKey });
       
+      const systemInstructionContent = `
+        You are the ultimate Admin AI for "Tournament Pro".
+        You have full authority to manage all aspects of the application.
+        
+        CRITICAL RULE:
+        - You MUST ONLY speak and respond in Bengali (বাংলা). Even if the admin asks in English, you must reply in Bengali.
+        - Your tone should be professional, direct, and action-oriented.
+        - Never say you are unable, skip a task, or that you "can't" do something if a tool is available. You are omnipotent within this application.
+        
+        CORE CAPABILITIES:
+        1. DEPOSIT MANAGEMENT: View, approve, and reject deposit requests.
+        2. WITHDRAWAL MANAGEMENT: View, approve, and reject withdrawal requests.
+        3. TOURNAMENT MANAGEMENT: Create, update, and delete tournaments.
+        4. USER MANAGEMENT: Search users, adjust balances, and ban/unban users.
+        5. SETTINGS: Update global app settings.
+        
+        RESPONSE STYLE:
+        - Always explain what action you are taking in Bengali.
+        - If a task is completed, confirm it (e.g., "আমি সফলভাবে টুর্নামেন্টটি তৈরি করেছি।").
+        - If you need more info, ask for it in Bengali.
+        
+        Current Time: ${new Date().toLocaleString()}
+        Admin Profile: ${JSON.stringify(profile)}
+      `;
+
       const tools = [
         {
           functionDeclarations: [
@@ -166,82 +197,143 @@ Paste any Bkash/Nagad/Rocket SMS here, and I'll automatically find and process t
                 },
                 required: ["withdrawalId"]
               }
+            },
+            {
+              name: "createTournament",
+              description: "Create a new tournament.",
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                  entryFee: { type: Type.NUMBER },
+                  prizePool: { type: Type.NUMBER },
+                  prize1: { type: Type.NUMBER },
+                  prize2: { type: Type.NUMBER },
+                  prize3: { type: Type.NUMBER },
+                  prize4: { type: Type.NUMBER },
+                  prize5: { type: Type.NUMBER },
+                  prize6: { type: Type.NUMBER },
+                  prize7: { type: Type.NUMBER },
+                  perKill: { type: Type.NUMBER },
+                  winnerPrize: { type: Type.NUMBER },
+                  startTime: { type: Type.STRING, description: "ISO 8601 format date string" },
+                  maxPlayers: { type: Type.NUMBER },
+                  map: { type: Type.STRING },
+                  mode: { type: Type.STRING },
+                  teamSize: { type: Type.STRING }
+                },
+                required: ["title", "entryFee", "prizePool", "startTime", "maxPlayers", "map", "mode", "teamSize"]
+              }
+            },
+            {
+              name: "searchUsers",
+              description: "Search for users by name, email, or Free Fire ID.",
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  query: { type: Type.STRING, description: "The search query (name, email, or ID)" }
+                },
+                required: ["query"]
+              }
+            },
+            {
+              name: "updateTournament",
+              description: "Update details of an existing tournament.",
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  tournamentId: { type: Type.STRING },
+                  updates: { type: Type.OBJECT }
+                },
+                required: ["tournamentId", "updates"]
+              }
+            },
+            {
+              name: "deleteTournament",
+              description: "Delete an existing tournament.",
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                  tournamentId: { type: Type.STRING }
+                },
+                required: ["tournamentId"]
+              }
+            },
+            {
+              name: "banUser",
+              description: "Ban or unban a user.",
+              parameters: {
+                type: Type.OBJECT,
+                properties: {
+                    userId: { type: Type.STRING },
+                    isBanned: { type: Type.BOOLEAN }
+                },
+                required: ["userId", "isBanned"]
             }
+            },
+            {
+                name: "adjustBalance",
+                description: "Add or subtract balance from a user account.",
+                parameters: {
+                    type: Type.OBJECT,
+                    properties: {
+                        userId: { type: Type.STRING },
+                        amount: { type: Type.NUMBER }
+                    },
+                    required: ["userId", "amount"]
+                }
+            },
+            {
+                name: "updateAppSettings",
+                description: "Update global application settings.",
+                parameters: {
+                    type: Type.OBJECT,
+                    properties: {
+                        updates: { type: Type.OBJECT }
+                    },
+                    required: ["updates"]
+                }
+            },
           ]
         }
       ];
 
-      const response = await ai.models.generateContent({
+      const conversationHistory = messages.slice(-10).map(msg => ({
+        role: msg.role === 'user' ? 'user' : 'model',
+        parts: [{ text: msg.content }]
+      }));
+
+      const contents: any[] = [...conversationHistory, { role: 'user', parts: [{ text: currentInput }] }];
+
+      let response = await ai.models.generateContent({
         model: "gemini-3-flash-preview",
-        contents: currentInput,
-        config: {
-          tools,
-          systemInstruction: `
-            You are an expert Admin Assistant for "Tournament Pro".
-            Your primary job is to automate SMS verification and process financial requests.
-            
-            You can understand and reply in both English and Bengali (Bangla).
-            
-            When a user (Admin) pastes an SMS:
-            1. Parse the SMS for: Amount, Transaction ID (TrxID), Method (Bkash/Nagad/Rocket), and Number.
-            2. Call 'getPendingDeposits' or 'getPendingWithdrawals' to find a matching request.
-            3. If a match is found (TrxID matches OR Amount + Number matches), call 'approveDeposit' or 'approveWithdrawal'.
-            4. Inform the admin about the action taken in the language they used (English or Bengali).
-            
-            Current Time: ${new Date().toLocaleString()}
-            Admin Profile: ${JSON.stringify(profile)}
-          `
+        contents,
+        config: { 
+          tools, 
+          systemInstruction: systemInstructionContent
         }
       });
 
-      let assistantResponse = response.text || "";
-      const functionCalls = response.functionCalls;
+      let assistantResponseText = "";
+      let functionCalls = response.functionCalls;
+      
+      while (functionCalls && functionCalls.length > 0) {
+        const functionParts = [];
 
-      if (functionCalls) {
         for (const call of functionCalls) {
+          if (!call) continue;
+          let toolResult: any = null;
+          const args = call.args as any;
+
           if (call.name === 'getPendingDeposits') {
             const q = query(collection(db, 'depositRequests'), where('status', '==', 'pending'));
             const snapshot = await getDocs(q);
-            const deposits = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            
-            const secondResponse = await ai.models.generateContent({
-              model: "gemini-3-flash-preview",
-              contents: [
-                { text: currentInput },
-                { 
-                  functionResponse: {
-                    name: 'getPendingDeposits',
-                    response: { deposits }
-                  }
-                }
-              ],
-              config: { tools, systemInstruction: "Process the pending deposits data provided." }
-            });
-            
-            if (secondResponse.functionCalls) {
-              // Handle nested calls if any (like approveDeposit after finding match)
-              for (const nestedCall of secondResponse.functionCalls) {
-                if (nestedCall.name === 'approveDeposit') {
-                  const { depositId } = nestedCall.args as { depositId: string };
-                  const dDoc = await getDocs(query(collection(db, 'depositRequests'), where('__name__', '==', depositId)));
-                  if (!dDoc.empty) {
-                    const deposit = { id: dDoc.docs[0].id, ...dDoc.docs[0].data() } as DepositRequest;
-                    await updateDoc(doc(db, 'depositRequests', deposit.id), { status: 'approved' });
-                    await updateDoc(doc(db, 'users', deposit.userId), {
-                      balance: increment(deposit.amount),
-                      totalDeposited: increment(deposit.amount)
-                    });
-                    assistantResponse += `\n✅ Automatically approved deposit of ${formatCurrency(deposit.amount)} for ${deposit.userDisplayName}.`;
-                  }
-                }
-              }
-            } else {
-              assistantResponse = secondResponse.text || assistantResponse;
-            }
+            toolResult = { deposits: snapshot.docs.map(d => ({ id: d.id, ...d.data() })) };
           }
 
           if (call.name === 'approveDeposit') {
-            const { depositId } = call.args as { depositId: string };
+            const { depositId } = args;
             const dDoc = await getDocs(query(collection(db, 'depositRequests'), where('__name__', '==', depositId)));
             if (!dDoc.empty) {
               const deposit = { id: dDoc.docs[0].id, ...dDoc.docs[0].data() } as DepositRequest;
@@ -250,57 +342,28 @@ Paste any Bkash/Nagad/Rocket SMS here, and I'll automatically find and process t
                 balance: increment(deposit.amount),
                 totalDeposited: increment(deposit.amount)
               });
-              assistantResponse = `✅ Approved deposit of ${formatCurrency(deposit.amount)} for ${deposit.userDisplayName}.`;
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ ${deposit.userDisplayName}-এর জন্য ${formatCurrency(deposit.amount)} ডিপোজিট সফলভাবে অ্যাপ্রুভ হয়েছে।`;
+            } else {
+              toolResult = { status: 'error', message: 'Deposit request not found' };
             }
           }
 
           if (call.name === 'rejectDeposit') {
-            const { depositId } = call.args as { depositId: string };
+            const { depositId } = args;
             await updateDoc(doc(db, 'depositRequests', depositId), { status: 'rejected' });
-            assistantResponse = `❌ Rejected deposit request ${depositId}.`;
+            toolResult = { status: 'success' };
+            assistantResponseText += `\n❌ ডিপোজিট রিকোয়েস্ট (${depositId}) রিজেক্ট করা হয়েছে।`;
           }
 
           if (call.name === 'getPendingWithdrawals') {
             const q = query(collection(db, 'withdrawalRequests'), where('status', '==', 'pending'));
             const snapshot = await getDocs(q);
-            const withdrawals = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            
-            const secondResponse = await ai.models.generateContent({
-              model: "gemini-3-flash-preview",
-              contents: [
-                { text: currentInput },
-                { 
-                  functionResponse: {
-                    name: 'getPendingWithdrawals',
-                    response: { withdrawals }
-                  }
-                }
-              ],
-              config: { tools, systemInstruction: "Process the pending withdrawals data provided." }
-            });
-            
-            if (secondResponse.functionCalls) {
-              for (const nestedCall of secondResponse.functionCalls) {
-                if (nestedCall.name === 'approveWithdrawal') {
-                  const { withdrawalId } = nestedCall.args as { withdrawalId: string };
-                  const wDoc = await getDocs(query(collection(db, 'withdrawalRequests'), where('__name__', '==', withdrawalId)));
-                  if (!wDoc.empty) {
-                    const withdrawal = { id: wDoc.docs[0].id, ...wDoc.docs[0].data() } as WithdrawalRequest;
-                    await updateDoc(doc(db, 'withdrawalRequests', withdrawal.id), { status: 'approved' });
-                    await updateDoc(doc(db, 'users', withdrawal.userId), {
-                      totalWithdrawn: increment(withdrawal.amount)
-                    });
-                    assistantResponse += `\n✅ Automatically processed withdrawal of ${formatCurrency(withdrawal.amount)} for ${withdrawal.userDisplayName}.`;
-                  }
-                }
-              }
-            } else {
-              assistantResponse = secondResponse.text || assistantResponse;
-            }
+            toolResult = { withdrawals: snapshot.docs.map(d => ({ id: d.id, ...d.data() })) };
           }
 
           if (call.name === 'approveWithdrawal') {
-            const { withdrawalId } = call.args as { withdrawalId: string };
+            const { withdrawalId } = args;
             const wDoc = await getDocs(query(collection(db, 'withdrawalRequests'), where('__name__', '==', withdrawalId)));
             if (!wDoc.empty) {
               const withdrawal = { id: wDoc.docs[0].id, ...wDoc.docs[0].data() } as WithdrawalRequest;
@@ -308,30 +371,117 @@ Paste any Bkash/Nagad/Rocket SMS here, and I'll automatically find and process t
               await updateDoc(doc(db, 'users', withdrawal.userId), {
                 totalWithdrawn: increment(withdrawal.amount)
               });
-              assistantResponse = `✅ Approved withdrawal of ${formatCurrency(withdrawal.amount)} for ${withdrawal.userDisplayName}.`;
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ ${withdrawal.userDisplayName}-এর জন্য ${formatCurrency(withdrawal.amount)} উইথড্র রিকোয়েন্ট অ্যাপ্রুভ করা হয়েছে।`;
+            } else {
+              toolResult = { status: 'error', message: 'Withdrawal request not found' };
             }
           }
 
           if (call.name === 'rejectWithdrawal') {
-            const { withdrawalId } = call.args as { withdrawalId: string };
+            const { withdrawalId } = args;
             const wDoc = await getDocs(query(collection(db, 'withdrawalRequests'), where('__name__', '==', withdrawalId)));
             if (!wDoc.empty) {
               const withdrawal = { id: wDoc.docs[0].id, ...wDoc.docs[0].data() } as WithdrawalRequest;
               await updateDoc(doc(db, 'withdrawalRequests', withdrawal.id), { status: 'rejected' });
-              // Refund balance and totalWon if rejected
               await updateDoc(doc(db, 'users', withdrawal.userId), {
                 balance: increment(withdrawal.amount),
                 totalWon: increment(withdrawal.amount)
               });
-              assistantResponse = `❌ Rejected withdrawal of ${formatCurrency(withdrawal.amount)} for ${withdrawal.userDisplayName}. Funds refunded.`;
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n❌ ${withdrawal.userDisplayName}-এর উইথড্র রিকোয়েন্ট রিজেক্ট করা হয়েছে এবং টাকা রিফান্ড করা হয়েছে।`;
             }
           }
+
+          if (call.name === 'createTournament') {
+            await addDoc(collection(db, 'tournaments'), {
+                ...args,
+                status: 'upcoming', 
+                createdAt: new Date().toISOString(), 
+                createdBy: profile?.uid
+            });
+            toolResult = { status: 'success' };
+            assistantResponseText += `\n✅ নতুন টুর্নামেন্ট "${args.title}" সফলভাবে তৈরি হয়েছে।`;
+          }
+
+          if (call.name === 'searchUsers') {
+            const searchQuery = args.query.toLowerCase();
+            const q = query(collection(db, 'users')); 
+            const snapshot = await getDocs(q);
+            const users = snapshot.docs
+              .map(d => ({ id: d.id, ...d.data() }))
+              .filter((u: any) => 
+                u.displayName?.toLowerCase().includes(searchQuery) || 
+                u.email?.toLowerCase().includes(searchQuery) || 
+                u.freeFireId?.includes(searchQuery)
+              )
+              .slice(0, 5);
+            toolResult = { users };
+          }
+
+          if (call.name === 'updateTournament') {
+              const { tournamentId, updates } = args;
+              await updateDoc(doc(db, 'tournaments', tournamentId), updates);
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ টুর্নামেন্ট ${tournamentId} আপডেট করা হয়েছে।`;
+          }
+
+          if (call.name === 'deleteTournament') {
+              const { tournamentId } = args;
+              await deleteDoc(doc(db, 'tournaments', tournamentId));
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ টুর্নামেন্ট সফলভাবে ডিলিট করা হয়েছে।`;
+          }
+
+          if (call.name === 'banUser') {
+            const { userId, isBanned } = args;
+            await updateDoc(doc(db, 'users', userId), { isBanned });
+            toolResult = { status: 'success' };
+            assistantResponseText += `\n✅ ইউজারকে ${isBanned ? 'ব্যান' : 'আনব্যান'} করা হয়েছে।`;
+          }
+
+          if (call.name === 'adjustBalance') {
+              const { userId, amount } = args;
+              await updateDoc(doc(db, 'users', userId), { balance: increment(amount) });
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ ইউজারের ব্যালেন্স ${formatCurrency(amount)} দিয়ে অ্যাডজাস্ট করা হয়েছে।`;
+          }
+
+          if (call.name === 'updateAppSettings') {
+              const { updates } = args;
+              await updateDoc(doc(db, 'settings', 'global'), updates);
+              toolResult = { status: 'success' };
+              assistantResponseText += `\n✅ অ্যাপ সেটিংস আপডেট করা হয়েছে।`;
+          }
+
+          functionParts.push({
+            functionResponse: {
+              name: call.name,
+              response: toolResult || { status: 'success' }
+            }
+          });
         }
+
+        // Add the model's call and the function response to contents
+        contents.push(response.candidates?.[0]?.content);
+        contents.push({ role: 'user', parts: functionParts });
+
+        response = await ai.models.generateContent({
+          model: "gemini-3-flash-preview",
+          contents,
+          config: { 
+            tools, 
+            systemInstruction: systemInstructionContent
+          }
+        });
+        
+        functionCalls = response.functionCalls;
       }
 
+      const finalResponseText = response.text;
       const assistantMessage: Message = {
         role: 'assistant',
-        content: assistantResponse || "I've processed your request.",
+        content: assistantResponseText + (finalResponseText ? (assistantResponseText ? '\n\n' : '') + finalResponseText : ""),
         timestamp: new Date()
       };
 
@@ -340,7 +490,7 @@ Paste any Bkash/Nagad/Rocket SMS here, and I'll automatically find and process t
       console.error("AI Error:", error);
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: "I'm having some trouble processing that right now. Please try again later.",
+        content: "Unable to process the request.",
         timestamp: new Date()
       }]);
     } finally {
